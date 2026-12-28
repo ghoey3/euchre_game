@@ -1,6 +1,7 @@
 import { createDeck, shuffle } from "../../engine/deck.js";
 import { determineTrickWinner } from "../../engine/trickLogic.js";
 import { getEffectiveSuit } from "../../engine/cardUtils.js";
+import { scoreHand } from "../../engine/scoring.js";
 
 export default class AIGameEngine {
   constructor(players, options = {}) {
@@ -8,7 +9,7 @@ export default class AIGameEngine {
     this.winningScore = options.winningScore ?? 10;
     this.trackStats = options.trackStats ?? false;
 
-    this.dealerIndex = 0;
+    this.dealerIndex = options.dealerIndex ?? 0;
     this.scores = { team0: 0, team1: 0 };
 
     if (this.trackStats) {
@@ -60,8 +61,8 @@ export default class AIGameEngine {
   playRound() {
     if (this.trackStats) this.stats.totalRounds++;
 
-    this.playedCards = [];
-    this.voidInfo = { 0:{},1:{},2:{},3:{} };
+    this.upcardTaken = false;
+    this.discardedCard = null;
 
     const deck = shuffle(createDeck());
     const hands = this.dealCards(deck);
@@ -123,7 +124,11 @@ export default class AIGameEngine {
         phase: "discard",
         hand: hands[this.dealerIndex],
         trump,
-        dealerIndex: this.dealerIndex
+        upcard,
+        dealerIndex: this.dealerIndex,
+        myIndex: this.dealerIndex,
+        makerTeam,
+        alonePlayerIndex
         });
 
         /* -------- VALIDATE DISCARD -------- */
@@ -149,7 +154,8 @@ export default class AIGameEngine {
         }
 
         hands[this.dealerIndex].splice(discardIndex, 1);
-        this.playedCards.push(discard.card);
+        this.upcardTaken = true;
+        this.discardedCard = discard.card;
 
         break;
     }
@@ -238,7 +244,8 @@ export default class AIGameEngine {
         hands,
         trump,
         alonePlayerIndex,
-        makerTeam
+        makerTeam,
+        upcard
     );
 
     this.scoreRound(tricksWon, makerTeam, alonePlayerIndex);
@@ -248,50 +255,29 @@ export default class AIGameEngine {
   /* ========= TRICKS ============ */
   /* ============================= */
 
-  playTricks(hands, trump, alonePlayerIndex, makerTeam) {
+  playTricks(hands, trump, alonePlayerIndex, makerTeam, upcard) {
 
-    let leader = this.simLeader ?? (this.dealerIndex + 1) % 4;
+    let leader = (this.dealerIndex + 1) % 4;
+    const tricksWon = [0, 0];
 
-    const tricksWon = this.simTricksWon
-      ? [this.simTricksWon.team0, this.simTricksWon.team1]
-      : [0, 0];
-
-    // ⭐ clone — never share reference
-    let played_cards = this.simPlayedCards
-      ? [...this.simPlayedCards]
-      : [];
+    // Public information every player can track
+    const playedCards = [];
+    const voidInfo = { 0:{},1:{},2:{},3:{} };
 
     const partnerIndex =
       alonePlayerIndex !== null
         ? (alonePlayerIndex + 2) % 4
         : null;
 
-    const tricksCompleted = tricksWon[0] + tricksWon[1];
+    for (let trick = 0; trick < 5; trick++) {
 
-    for (let trick = 0; trick < 5 - tricksCompleted; trick++) {
-
-      let trickCards =
-        trick === 0 && this.simTrickCards?.length
-          ? this.simTrickCards.map(t => ({ ...t }))
-          : [];
-
-      let leadSuit =
-        trick === 0
-          ? this.simLeadSuit ?? null
-          : null;
+      const trickCards = [];
+      let leadSuit = null;
 
       const playOrder = [];
-
       for (let i = 0; i < 4; i++) {
-
         const p = (leader + i) % 4;
-
-        if (p === partnerIndex) continue;
-
-        // skip players who already played
-        if (!trickCards.some(t => t.player === p)) {
-          playOrder.push(p);
-        }
+        if (p !== partnerIndex) playOrder.push(p);
       }
 
       for (let playerIndex of playOrder) {
@@ -300,13 +286,18 @@ export default class AIGameEngine {
           phase: "play_card",
           hand: hands[playerIndex],
           trump,
-          trickCards,
+          trickCards: [...trickCards],
           leadSuit,
-          played_cards,
+          playedCards: [...playedCards],
           trickLeader: leader,
           myIndex: playerIndex,
+          dealerIndex: this.dealerIndex,
+          upcard,
+          upcardTaken: this.upcardTaken,
+          discardedCard:
+            playerIndex === this.dealerIndex ? this.discardedCard : null,
           alonePlayerIndex,
-          voidInfo: this.voidInfo,
+          voidInfo: JSON.parse(JSON.stringify(voidInfo)),
           tricksSoFar: {
             team0: tricksWon[0],
             team1: tricksWon[1]
@@ -329,31 +320,32 @@ export default class AIGameEngine {
           throw new Error(`Illegal play: player ${playerIndex} does not have card`);
         }
 
+        const effective = getEffectiveSuit(card, trump);
+
         if (leadSuit) {
 
           const hasLeadSuit = hand.some(
             c => getEffectiveSuit(c, trump) === leadSuit
           );
 
-          const effective = getEffectiveSuit(card, trump);
-
           if (hasLeadSuit && effective !== leadSuit) {
             throw new Error(`Illegal play: player ${playerIndex} failed to follow suit`);
           }
+
+          if (effective !== leadSuit) {
+            voidInfo[playerIndex][leadSuit] = true;
+          }
         }
 
-        played_cards.push(card);
         hand.splice(cardIndex, 1);
 
         if (!leadSuit) {
-          leadSuit = getEffectiveSuit(card, trump);
+          leadSuit = effective;
         }
 
         trickCards.push({ player: playerIndex, card });
-        this.playedCards.push(card);
+        playedCards.push(card);
       }
-
-      if (!trickCards.length) continue;
 
       const winnerOffset = determineTrickWinner(
         trickCards.map(t => t.card),
@@ -374,28 +366,21 @@ export default class AIGameEngine {
   /* ============================= */
 
   scoreRound(tricksWon, makerTeam, alonePlayerIndex) {
-    const defending = 1 - makerTeam;
+    const { team, points } = scoreHand(tricksWon, makerTeam, alonePlayerIndex);
     const makerTricks = tricksWon[makerTeam];
 
-    if (makerTricks >= 3) {
-      if (makerTricks === 5) {
-        this.scores[`team${makerTeam}`] += 2;
-        if (this.trackStats) {
-          this.stats.sweeps++;
-          if (alonePlayerIndex !== null) this.stats.aloneSweeps++;
-        }
-      } else {
-        this.scores[`team${makerTeam}`] += 1;
-        if (this.trackStats && alonePlayerIndex !== null) {
-          this.stats.aloneWins++;
-        }
-      }
+    this.scores[`team${team}`] += points;
+
+    if (!this.trackStats) return;
+
+    if (makerTricks === 5) {
+      this.stats.sweeps++;
+      if (alonePlayerIndex !== null) this.stats.aloneSweeps++;
+    } else if (makerTricks >= 3) {
+      if (alonePlayerIndex !== null) this.stats.aloneWins++;
     } else {
-      this.scores[`team${defending}`] += 2;
-      if (this.trackStats) {
-        this.stats.euchres++;
-        if (alonePlayerIndex !== null) this.stats.aloneEuchres++;
-      }
+      this.stats.euchres++;
+      if (alonePlayerIndex !== null) this.stats.aloneEuchres++;
     }
   }
 

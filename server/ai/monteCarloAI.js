@@ -2,31 +2,40 @@ import BaseAI from "./baseAI.js";
 import SimpleAI from "./simpleAI.js";
 import SoftmaxHeuristicAI from "./softmaxHeuristicAI.js";
 
-import OrderUpSimulator from "./simulation/orderUpSimulator.js";
+import BiddingSimulator from "./simulation/biddingSimulator.js";
 import PlayDecisionSim from "./simulation/playDecisionSimulator.js";
+import PlayRolloutSim from "./simulation/playRolloutSimulator.js";
+import { sampleDeal, cloneHands, sameCard, sittingOutSeat } from "./simulation/worldSampler.js";
 
-import { createDeck, shuffle } from "../engine/deck.js";
 import { getEffectiveSuit } from "../engine/cardUtils.js";
+import { pointsForTeam } from "../engine/scoring.js";
 
 import { audit } from "./auditStats.js";
 
 const DEBUG = false;
+const SUITS = ["hearts", "diamonds", "clubs", "spades"];
+
+function cardStr(c) {
+  return `${c.rank}${c.suit}`;
+}
 
 export default class MonteCarloAI extends BaseAI {
 
   constructor(options = {}) {
     super("MonteCarloAI");
 
-    this.callThreshold = options.callThreshold ?? 0.4;
+    // Expected-points margin calling must beat passing by
+    this.callThreshold = options.callThreshold ?? 0.2;
     this.simPlay = options.simulationsPerMove ?? 200;
     this.simOrder = options.simulationsPerOrderUp ?? 600;
+    this.simDiscard = options.simulationsPerDiscard ?? 200;
 
     this.fallbackAI = new SimpleAI();
-    this.orderCounter = 0;
+    this.bidCounter = 0;
 
     this.playDecision = new PlayDecisionSim({
       simulations: this.simPlay,
-      aiFactory: () => this.createRolloutAI()
+      aiFactory: this.createAIFactory()
     });
   }
 
@@ -44,62 +53,160 @@ export default class MonteCarloAI extends BaseAI {
     return () => this.createRolloutAI();
   }
 
-  /* ================= ORDER UP ================= */
+  /* ================= BIDDING ================= */
 
-  orderUp(context) {
+  // Average points for our team of each candidate bid, over the same sampled deals
+  evaluateBids(context, round, options) {
 
-    let callScore = 0;
+    const totals = options.map(() => 0);
 
     for (let i = 0; i < this.simOrder; i++) {
 
-      const simCtx = JSON.parse(JSON.stringify(context));
+      const deal = sampleDeal(context);
 
-      simCtx.trump = context.upcard.suit;
-      simCtx.makerTeam = context.myIndex % 2;
+      options.forEach((action, o) => {
 
-      const fixedHands = this.sampleDeal(simCtx);
+        const sim = new BiddingSimulator({
+          hands: cloneHands(deal),
+          upcard: context.upcard,
+          dealerIndex: context.dealerIndex,
+          myIndex: context.myIndex,
+          aiFactory: this.createAIFactory()
+        });
 
-      const sim = new OrderUpSimulator({
-        rootContext: simCtx,
-        aiFactory: this.createAIFactory(),
-        fixedHands,
-        simulatePickup: true
+        totals[o] += sim.run(round, action);
       });
-
-      callScore += sim.run();
     }
 
-    const avg = callScore / this.simOrder;
+    return totals.map(t => t / this.simOrder);
+  }
+
+  // Best calling option, taken only if it beats passing by callThreshold
+  chooseBid(context, round, callOptions, canPass) {
+
+    const options = canPass ? [{ call: false }, ...callOptions] : callOptions;
+    const evs = this.evaluateBids(context, round, options);
+
+    let best = canPass ? 1 : 0;
+    for (let o = best + 1; o < options.length; o++) {
+      if (evs[o] > evs[best]) best = o;
+    }
+
+    const passEV = canPass ? evs[0] : -Infinity;
+    const decision = evs[best] - passEV > this.callThreshold
+      ? options[best]
+      : options[0];
 
     audit.calls++;
-    if (avg > 0) audit.positiveCalls++;
-
-    const decision = {
-      call: avg > this.callThreshold,
-      alone: avg > 2.5
-    };
+    if (decision.call) audit.positiveCalls++;
 
     if (DEBUG) {
 
-      this.orderCounter++;
+      this.bidCounter++;
 
       console.log("====================================");
-      console.log(`ORDER #${this.orderCounter}`);
-      console.log("Seat:", context.myIndex);
-      console.log("Dealer:", context.dealerIndex);
-      console.log("Upcard:", context.upcard.rank + context.upcard.suit);
+      console.log(`BID #${this.bidCounter} (round ${round})`);
+      console.log("Seat:", context.myIndex, "Dealer:", context.dealerIndex);
+      console.log("Upcard:", cardStr(context.upcard));
+      console.log("Hand:", context.hand.map(cardStr).join(" "));
 
-      console.log(
-        "Hand:",
-        context.hand.map(c => c.rank + c.suit).join(" ")
-      );
+      options.forEach((o, i) => {
+        const label = o.call ? `${o.suit ?? "order"}${o.alone ? " alone" : ""}` : "pass";
+        console.log(`${label}: ${evs[i].toFixed(3)}`);
+      });
 
-      console.log("Avg EV:", avg.toFixed(3));
       console.log("Decision:", decision);
       console.log("====================================");
     }
 
-    return decision;
+    return {
+      call: decision.call,
+      suit: decision.suit,
+      alone: !!decision.alone
+    };
+  }
+
+  orderUp(context) {
+    const { call, alone } = this.chooseBid(context, 1, [
+      { call: true, alone: false },
+      { call: true, alone: true }
+    ], true);
+
+    return { call, alone };
+  }
+
+  secondRoundOptions(context) {
+    return SUITS
+      .filter(s => s !== context.upcard.suit)
+      .flatMap(suit => [
+        { call: true, suit, alone: false },
+        { call: true, suit, alone: true }
+      ]);
+  }
+
+  callTrump(context) {
+    // The dealer can't pass in round 2 (stick the dealer)
+    const canPass = context.myIndex !== context.dealerIndex;
+    return this.chooseBid(context, 2, this.secondRoundOptions(context), canPass);
+  }
+
+  callTrumpForced(context) {
+    return this.chooseBid(context, 2, this.secondRoundOptions(context), false);
+  }
+
+  /* ================= DISCARD ================= */
+
+  getDiscard(context) {
+
+    const { hand, trump, myIndex, dealerIndex, makerTeam } = context;
+
+    const alonePlayerIndex = context.alonePlayerIndex ?? null;
+
+    // Without seat/maker info (or sitting out) there's nothing to simulate
+    if (
+      myIndex === undefined ||
+      makerTeam === undefined ||
+      sittingOutSeat(alonePlayerIndex) === myIndex
+    ) {
+      return this.fallbackAI.getDiscard(context);
+    }
+
+    const totals = hand.map(() => 0);
+
+    for (let i = 0; i < this.simDiscard; i++) {
+
+      // hand already includes the picked-up upcard
+      const deal = sampleDeal({ hand, myIndex });
+
+      hand.forEach((discard, d) => {
+
+        const hands = cloneHands(deal);
+        hands[myIndex] = hand.filter(c => !sameCard(c, discard));
+
+        const rollout = new PlayRolloutSim({
+          hands,
+          trump,
+          leader: (dealerIndex + 1) % 4,
+          makerTeam,
+          alonePlayerIndex,
+          aiFactory: this.createAIFactory()
+        });
+
+        totals[d] += pointsForTeam(
+          rollout.run(),
+          makerTeam,
+          alonePlayerIndex,
+          myIndex % 2
+        );
+      });
+    }
+
+    let best = 0;
+    for (let d = 1; d < hand.length; d++) {
+      if (totals[d] > totals[best]) best = d;
+    }
+
+    return { type: "discard", card: hand[best] };
   }
 
   /* ================= PLAY CARD ================= */
@@ -108,89 +215,13 @@ export default class MonteCarloAI extends BaseAI {
 
     const card = this.playDecision.chooseCard(context);
 
-    audit.plays = (audit.plays || 0) + 1;
+    audit.plays++;
 
-    const isTrump =
-      getEffectiveSuit(card, context.trump) === context.trump;
-
-    if (isTrump)
-      audit.trumpPlayed = (audit.trumpPlayed || 0) + 1;
+    if (getEffectiveSuit(card, context.trump) === context.trump) {
+      audit.trumpPlayed++;
+    }
 
     return card;
-  }
-
-  /* ================= SAMPLERS ================= */
-
-  sampleDeal(context) {
-
-    const deck = createDeck();
-
-    const known = [
-      ...context.hand,
-      context.upcard
-    ].filter(Boolean);
-
-    let remaining = deck.filter(c =>
-      !known.some(k => k.rank === c.rank && k.suit === c.suit)
-    );
-
-    shuffle(remaining);
-
-    const hands = {0:[],1:[],2:[],3:[]};
-    hands[context.myIndex] = [...context.hand];
-
-    for (let p = 0; p < 4; p++) {
-
-      if (p === context.myIndex) continue;
-
-      hands[p] = remaining.splice(0, 5);
-    }
-
-    return hands;
-  }
-
-  sampleWorld(context) {
-
-    const deck = createDeck();
-
-    const known = [
-      ...context.hand,
-      ...(context.playedCards || []),
-      ...(context.trickCards || []).map(t => t.card)
-    ].filter(Boolean);
-
-    let remaining = deck.filter(c =>
-      !known.some(k => k.rank === c.rank && k.suit === c.suit)
-    );
-
-    shuffle(remaining);
-
-    const hands = {0:[],1:[],2:[],3:[]};
-    hands[context.myIndex] = [...context.hand];
-
-    const target = context.hand.length;
-    const trump = context.trump;
-    const voidInfo = context.voidInfo || {0:{},1:{},2:{},3:{}};
-
-    for (let p = 0; p < 4; p++) {
-
-      if (p === context.myIndex) continue;
-
-      while (hands[p].length < target && remaining.length > 0) {
-
-        let idx = remaining.findIndex(card => {
-          const eff = getEffectiveSuit(card, trump);
-          return !voidInfo[p]?.[eff];
-        });
-
-        if (idx === -1) idx = 0;
-
-        const card = remaining.splice(idx, 1)[0];
-        hands[p].push(card);
-      }
-    }
-
-    return hands;
   }
 
   /* ================= ACTION ================= */
@@ -201,6 +232,15 @@ export default class MonteCarloAI extends BaseAI {
 
       case "order_up":
         return { type: "order_up", ...this.orderUp(context) };
+
+      case "call_trump":
+        return { type: "call_trump", ...this.callTrump(context) };
+
+      case "call_trump_forced":
+        return { type: "call_trump_forced", ...this.callTrumpForced(context) };
+
+      case "discard":
+        return this.getDiscard(context);
 
       case "play_card":
         return { type: "play_card", card: this.playCard(context) };
