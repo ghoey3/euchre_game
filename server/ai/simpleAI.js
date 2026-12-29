@@ -7,7 +7,13 @@ import {
   rankValue
 } from "../engine/cardUtils.js";
 
+import { createDeck } from "../engine/deck.js";
+
 const SUITS = ["hearts","diamonds","clubs","spades"];
+const DECK = createDeck();
+
+const sameCard = (a, b) => a.rank === b.rank && a.suit === b.suit;
+const power = (card, leadSuit, trump) => getCardPower(card, leadSuit ?? getEffectiveSuit(card, trump), trump);
 
 function countSuit(hand, suit, trump) {
   return hand.filter(c => getEffectiveSuit(c,trump)===suit).length;
@@ -73,6 +79,12 @@ export default class SimpleAI extends BaseAI {
     if (trumps.length>=3) score += 12;
     if (trumps.some(c=>isRightBower(c,trump))) score += 10;
 
+    // The upcard joins the dealer's hand: worth more when it's our side's
+    const { dealerIndex, myIndex } = context;
+    if (dealerIndex != null && myIndex != null) {
+      score += (dealerIndex % 2 === myIndex % 2) ? 10 : -10;
+    }
+
     return {
       call: score>=95,
       alone: score>=125
@@ -123,45 +135,79 @@ export default class SimpleAI extends BaseAI {
     return {type:"discard",card:getLowest(hand,trump)};
   }
 
-  playCard(context) {
+  // Is this our highest trump also the highest trump nobody has played yet?
+  holdsBossTrump(hand, trump, playedCards) {
+    const myTrumps = hand.filter(c => getEffectiveSuit(c, trump) === trump);
+    if (!myTrumps.length) return false;
+    const top = getHighest(myTrumps, trump);
+    const outstanding = DECK.filter(c =>
+      getEffectiveSuit(c, trump) === trump &&
+      !hand.some(h => sameCard(h, c)) &&
+      !playedCards.some(p => sameCard(p, c))
+    );
+    return outstanding.every(c => power(c, trump, trump) < power(top, trump, trump));
+  }
 
-    const {hand,leadSuit,trump,trickCards,myIndex,makerTeam}=context;
+  chooseLead(context) {
 
-    const legal = leadSuit
-      ? hand.filter(c=>getEffectiveSuit(c,trump)===leadSuit)
-      : hand;
+    const { hand, trump, myIndex, makerTeam, alonePlayerIndex } = context;
+    const playedCards = context.playedCards || [];
 
-    const cards = legal.length?legal:hand;
+    const isMaker = (myIndex % 2) === makerTeam;
+    const trumps = hand.filter(c => getEffectiveSuit(c, trump) === trump);
+    const offSuit = hand.filter(c => getEffectiveSuit(c, trump) !== trump);
+    const aces = offSuit.filter(isAce);
 
-    const isMaker = (myIndex%2)===makerTeam;
-
-    if(!leadSuit) {
-
-      // lead ace if short
-      for(const c of hand) {
-        if(isAce(c) && countSuit(hand,getEffectiveSuit(c,trump),trump)===1) {
-          return c;
-        }
-      }
-
-      // draw trump if maker and long
-      const trumps=hand.filter(c=>getEffectiveSuit(c,trump)===trump);
-      if(isMaker && trumps.length>=3) return getHighest(trumps,trump);
-
-      return getHighest(cards,trump);
+    // Makers pull trump while they hold the highest one left
+    if (isMaker && (trumps.length >= 2 || alonePlayerIndex === myIndex) &&
+        this.holdsBossTrump(hand, trump, playedCards)) {
+      return getHighest(trumps, trump);
     }
 
-    // following
-    let bestOnTable=-1;
-    trickCards.forEach(t=>{
-      bestOnTable=Math.max(bestOnTable,getCardPower(t.card,leadSuit,trump));
-    });
+    // Cash off-suit aces, shortest suit first
+    if (aces.length) {
+      return aces.reduce((a, b) =>
+        countSuit(hand, getEffectiveSuit(b, trump), trump) <
+        countSuit(hand, getEffectiveSuit(a, trump), trump) ? b : a);
+    }
 
-    const winners=cards.filter(c=>getCardPower(c,leadSuit,trump)>bestOnTable);
+    // A maker with only trump left leads it; defenders avoid leading trump
+    if (!offSuit.length) return getHighest(trumps, trump);
+    if (isMaker && trumps.length >= 3) return getHighest(trumps, trump);
 
-    if(winners.length) return getLowest(winners,trump);
+    return getLowest(offSuit, trump);
+  }
 
-    return getLowest(cards,trump);
+  playCard(context) {
+
+    const {hand,leadSuit,trump,trickCards,myIndex}=context;
+
+    if (!leadSuit) return this.chooseLead(context);
+
+    const legal = hand.filter(c=>getEffectiveSuit(c,trump)===leadSuit);
+    const cards = legal.length?legal:hand;
+
+    let best = null;
+    for (const t of trickCards) {
+      if (!best || power(t.card, leadSuit, trump) > power(best.card, leadSuit, trump)) best = t;
+    }
+    const bestPower = best ? power(best.card, leadSuit, trump) : -1;
+    const partnerWinning = best && best.player % 2 === myIndex % 2;
+
+    // Throw away the least useful card: an off-suit loser before a trump
+    const throwAway = () => {
+      const offSuit = cards.filter(c => getEffectiveSuit(c, trump) !== trump);
+      return getLowest(offSuit.length ? offSuit : cards, trump);
+    };
+
+    // Partner already has it: don't overtake
+    if (partnerWinning) return throwAway();
+
+    // Win as cheaply as possible
+    const winners = cards.filter(c => power(c, leadSuit, trump) > bestPower);
+    if (winners.length) return getLowest(winners, trump);
+
+    return throwAway();
   }
 
   getAction(context) {
