@@ -11,6 +11,11 @@ export function createDeck() {
   return deck;
 }
 
+// Fisher-Yates: every ordering is equally likely (sort-based shuffles are biased)
 export function shuffle(deck) {
-  return deck.sort(() => Math.random() - 0.5);
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck;
 }

@@ -1,6 +1,7 @@
 import { createDeck, shuffle } from "./deck.js";
 import { determineTrickWinner } from "./trickLogic.js";
 import { getEffectiveSuit } from "./cardUtils.js";
+import { scoreHand } from "./scoring.js";
 
 export default class GameEngine {
   constructor(room) {
@@ -161,6 +162,7 @@ export default class GameEngine {
       dealerIndex: this.dealerIndex,
       myIndex: playerIndex,
       alonePlayerIndex,
+      bids: [...(this.bids || [])],
       ...trickState,
       score: this.scores
     };
@@ -206,6 +208,10 @@ export default class GameEngine {
     let makerTeam = null;
     let alonePlayerIndex = null;
 
+    this.upcardTaken = false;
+    this.discardedCard = null;
+    this.bids = []; // public bidding history: { seat, round, call, suit?, alone, forced? }
+
     /* -------- FIRST ROUND (ORDER UP) -------- */
 
     for (let i = 1; i <= 4; i++) {
@@ -231,6 +237,8 @@ export default class GameEngine {
           alone: action.alone || false
         });
       }
+
+      this.bids.push({ seat: playerIndex, round: 1, call: !!action.call, alone: !!action.alone });
 
       // If they DID NOT call, continue loop
       if (!action.call) {
@@ -272,7 +280,13 @@ export default class GameEngine {
           phase: "discard",
           hand: [...dealerSeat.hand],
           trump,
-          dealerIndex: this.dealerIndex
+          upcard,
+          dealerIndex: this.dealerIndex,
+          myIndex: this.dealerIndex,
+          makerTeam,
+          alonePlayerIndex,
+          bids: [...this.bids],
+          score: this.scores
         }
       );
 
@@ -291,6 +305,8 @@ export default class GameEngine {
       }
 
       dealerSeat.hand.splice(discardIndex, 1);
+      this.upcardTaken = true;
+      this.discardedCard = discardAction.card;
 
       this.room.broadcast({
         type: "dealer_discard",
@@ -313,6 +329,7 @@ export default class GameEngine {
         context.phase = "call_trump";
 
         let action = await this.getAction(playerIndex, context);
+        let forced = false;
 
         // Stick the dealer
         if (i === 4 && !action.call) {
@@ -320,7 +337,13 @@ export default class GameEngine {
           context.phase = "call_trump_forced";
 
           action = await this.getAction(playerIndex, context);
+          forced = true;
         }
+
+        this.bids.push({
+          seat: playerIndex, round: 2, call: !!action.call,
+          suit: action.suit, alone: !!action.alone, forced
+        });
 
         // 🔹 Broadcast speech exactly once
         this.room.broadcast({
@@ -355,11 +378,16 @@ export default class GameEngine {
 
     /* -------- PLAY TRICKS -------- */
 
-    const trickResults = await this.playTricks(trump, alonePlayerIndex);
+    const trickResults = await this.playTricks(
+      trump,
+      alonePlayerIndex,
+      makerTeam,
+      upcard
+    );
 
     /* -------- SCORING -------- */
 
-    this.scoreRound(trickResults, makerTeam);
+    this.scoreRound(trickResults, makerTeam, alonePlayerIndex);
 
     this.room.broadcast({
       type: "round_result",
@@ -372,9 +400,14 @@ export default class GameEngine {
   /* ========= TRICKS ============ */
   /* ============================= */
 
-  async playTricks(trump, alonePlayerIndex = null) {
+  async playTricks(trump, alonePlayerIndex = null, makerTeam = null, upcard = null) {
     let leader = (this.dealerIndex + 1) % 4;
     const tricksWon = [0, 0];
+
+    // Public information every player can track
+    const playedCards = [];
+    const playedBy = { 0: [], 1: [], 2: [], 3: [] };
+    const voidInfo = { 0: {}, 1: {}, 2: {}, 3: {} };
 
     const partnerIndex =
       alonePlayerIndex !== null
@@ -408,14 +441,22 @@ export default class GameEngine {
 
           const context = this.buildContext(
             playerIndex,
-            null,
+            upcard,
             trump,
             {
               phase: "play_card",
               trickCards: [...trickCards],
               leadSuit,
               trickNumber,
-              trickLeader: leader
+              trickLeader: leader,
+              makerTeam,
+              playedCards: [...playedCards],
+              playedBy: { 0: [...playedBy[0]], 1: [...playedBy[1]], 2: [...playedBy[2]], 3: [...playedBy[3]] },
+              voidInfo: JSON.parse(JSON.stringify(voidInfo)),
+              tricksSoFar: { team0: tricksWon[0], team1: tricksWon[1] },
+              upcardTaken: this.upcardTaken,
+              discardedCard:
+                playerIndex === this.dealerIndex ? this.discardedCard : null
             },
             alonePlayerIndex
           );
@@ -460,9 +501,16 @@ export default class GameEngine {
         );
         hand.splice(index, 1);
 
+        const effective = getEffectiveSuit(card, trump);
+
         if (!leadSuit) {
-          leadSuit = getEffectiveSuit(card, trump);
+          leadSuit = effective;
+        } else if (effective !== leadSuit) {
+          voidInfo[playerIndex][leadSuit] = true;
         }
+
+        playedCards.push(card);
+        playedBy[playerIndex].push(card);
 
         trickCards.push({
           player: playerIndex,
@@ -558,15 +606,9 @@ export default class GameEngine {
   /* ========= SCORING =========== */
   /* ============================= */
 
-  scoreRound(tricksWon, makerTeam) {
-    const defendingTeam = 1 - makerTeam;
-
-    if (tricksWon[makerTeam] >= 3) {
-      this.scores[`team${makerTeam}`] +=
-        tricksWon[makerTeam] === 5 ? 2 : 1;
-    } else {
-      this.scores[`team${defendingTeam}`] += 2;
-    }
+  scoreRound(tricksWon, makerTeam, alonePlayerIndex = null) {
+    const { team, points } = scoreHand(tricksWon, makerTeam, alonePlayerIndex);
+    this.scores[`team${team}`] += points;
   }
 }
 function sleep(ms) {

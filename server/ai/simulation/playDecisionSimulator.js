@@ -1,26 +1,26 @@
 import PlayRolloutSim from "./playRolloutSimulator.js";
-import { createDeck, shuffle } from "../../engine/deck.js";
+import { sampleWorld, cloneHands, sameCard } from "./worldSampler.js";
 import { getEffectiveSuit } from "../../engine/cardUtils.js";
-
+import { pointsForTeam } from "../../engine/scoring.js";
 
 const DEBUG_PLAY = false;
+const TRICK_TIEBREAK = 0.05; // in points
+const POINTS = { value: p => p, pointValue: 1 };
 
 function cardStr(c) {
   return `${c.rank}${c.suit}`;
 }
+
 export default class PlayDecisionSim {
 
-  constructor({
-    simulations = 200,
-    playoutAI = null,
-    aiFactory = null
-  }) {
+  constructor({ simulations = 200, aiFactory, beliefs = null }) {
     this.simulations = simulations;
-    this.playoutAI = playoutAI;
     this.aiFactory = aiFactory;
+    this.beliefs = beliefs;
   }
 
-  chooseCard(context) {
+  // valuer: { value(signedPoints), pointValue } (default: plain points)
+  chooseCard(context, valuer = POINTS) {
 
     const legal = this.getLegalCards(
       context.hand,
@@ -30,86 +30,92 @@ export default class PlayDecisionSim {
 
     if (legal.length === 1) return legal[0];
 
-    const totals = new Map();
-    legal.forEach(card => totals.set(card, 0));
+    const myTeam = context.myIndex % 2;
+    const totals = legal.map(() => 0);
 
     for (let i = 0; i < this.simulations; i++) {
 
-      const world = this.sampleWorld(context);
+      // Same sampled world for every candidate move (common random numbers)
+      const world = sampleWorld(context, this.beliefs);
 
-      for (const move of legal) {
+      legal.forEach((move, m) => {
 
-        const hands = JSON.parse(JSON.stringify(world));
+        const hands = cloneHands(world);
+        hands[context.myIndex] = context.hand.filter(c => !sameCard(c, move));
 
-        hands[context.myIndex] =
-          context.hand.filter(c =>
-            !(c.rank === move.rank && c.suit === move.suit)
-          );
-
-        const nextContext = {
-          ...context,
-          hand: hands[context.myIndex],
+        const rollout = new PlayRolloutSim({
+          hands,
+          trump: context.trump,
+          leader: context.trickLeader,
+          makerTeam: context.makerTeam,
+          alonePlayerIndex: context.alonePlayerIndex ?? null,
           trickCards: [
             ...(context.trickCards || []),
             { player: context.myIndex, card: move }
           ],
-          leadSuit:
-            context.leadSuit ||
-            getEffectiveSuit(move, context.trump)
-        };
-
-        const rollout = new PlayRolloutSim({
-          context: nextContext,
-          fixedHands: hands,
-          aiFactory: this.aiFactory,
-          playoutAI: this.playoutAI
+          playedCards: context.playedCards || [],
+          voidInfo: context.voidInfo,
+          tricksSoFar: [
+            context.tricksSoFar?.team0 ?? 0,
+            context.tricksSoFar?.team1 ?? 0
+          ],
+          aiFactory: this.aiFactory
         });
 
-        totals.set(move, totals.get(move) + rollout.run());
-      }
+        totals[m] += this.evaluate(rollout.run(), context, myTeam, valuer);
+      });
     }
 
-    const sorted = [...totals.entries()]
-      .sort((a,b)=>b[1]-a[1]);
+    let best = 0;
+    for (let m = 1; m < legal.length; m++) {
+      if (totals[m] > totals[best]) best = m;
+    }
 
-    const chosen = sorted[0][0];
-  
+    const chosen = legal[best];
 
     if (DEBUG_PLAY) {
 
       console.log("\n================ PLAY DECISION ================");
-
       console.log("Seat:", context.myIndex);
       console.log("Trump:", context.trump);
       console.log("Lead suit:", context.leadSuit ?? "(leading)");
 
       console.log("\nTrick so far:");
-
       (context.trickCards || []).forEach(t => {
         console.log(`Player ${t.player} -> ${cardStr(t.card)}`);
       });
 
-      console.log(
-        "\nHand:",
-        context.hand.map(cardStr).join(" ")
-      );
+      console.log("\nHand:", context.hand.map(cardStr).join(" "));
+      console.log("Legal:", legal.map(cardStr).join(" "));
 
-      console.log(
-        "Legal:",
-        legal.map(cardStr).join(" ")
-      );
-
-      console.log("\nRollout totals:");
-
-      for (const [card, score] of sorted) {
-        console.log(`${cardStr(card)} -> ${score.toFixed(3)}`);
-      }
+      console.log("\nAverage points per move:");
+      legal.forEach((card, m) => {
+        console.log(`${cardStr(card)} -> ${(totals[m] / this.simulations).toFixed(3)}`);
+      });
 
       console.log("\nChosen:", cardStr(chosen));
       console.log("================================================\n");
     }
 
     return chosen;
+  }
+
+  // Value for our team, with trick margin as a small tiebreaker
+  // (and the only signal if the maker is unknown)
+  evaluate(tricks, context, myTeam, valuer = POINTS) {
+
+    const margin = tricks[myTeam] - tricks[1 - myTeam];
+
+    if (context.makerTeam === null || context.makerTeam === undefined) {
+      return margin;
+    }
+
+    return valuer.value(pointsForTeam(
+      tricks,
+      context.makerTeam,
+      context.alonePlayerIndex ?? null,
+      myTeam
+    )) + TRICK_TIEBREAK * valuer.pointValue * margin;
   }
 
   getLegalCards(hand, leadSuit, trump) {
@@ -121,48 +127,5 @@ export default class PlayDecisionSim {
     );
 
     return follow.length ? follow : hand;
-  }
-
-  sampleWorld(context) {
-
-    const deck = createDeck();
-
-    const known = [
-      ...context.hand,
-      ...(context.playedCards || []),
-      ...(context.trickCards || []).map(t => t.card),
-      context.upcard
-    ].filter(Boolean);
-
-    let remaining = deck.filter(c =>
-      !known.some(k => k.rank === c.rank && k.suit === c.suit)
-    );
-
-    shuffle(remaining);
-
-    const hands = {0:[],1:[],2:[],3:[]};
-    hands[context.myIndex] = [...context.hand];
-
-    const target = context.hand.length;
-
-    for (let p = 0; p < 4; p++) {
-
-      if (p === context.myIndex) continue;
-
-      const voids = context.voidInfo?.[p] || {};
-
-      while (hands[p].length < target && remaining.length) {
-
-        const card = remaining.pop();
-
-        const eff = getEffectiveSuit(card, context.trump);
-
-        if (voids[eff]) continue;
-
-        hands[p].push(card);
-      }
-    }
-
-    return hands;
   }
 }

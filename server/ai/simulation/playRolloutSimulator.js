@@ -1,115 +1,81 @@
 import { determineTrickWinner } from "../../engine/trickLogic.js";
 import { getEffectiveSuit } from "../../engine/cardUtils.js";
+import { sameCard, sittingOutSeat } from "./worldSampler.js";
 
-const DEBUG = false;
-
+// Plays a hand out from any point (start of hand or mid-trick) with rollout AIs.
+// Takes ownership of `hands` and mutates them. run() returns [team0Tricks, team1Tricks].
 export default class PlayRolloutSim {
 
-  constructor({ context, fixedHands, playoutAI, aiFactory }) {
+  constructor({
+    hands,
+    trump,
+    leader,
+    makerTeam,
+    alonePlayerIndex = null,
+    trickCards = [],
+    playedCards = [],
+    voidInfo = null,
+    tricksSoFar = [0, 0],
+    aiFactory
+  }) {
 
-    this.ctx = JSON.parse(JSON.stringify(context));
-    this.hands = JSON.parse(JSON.stringify(fixedHands));
+    if (!aiFactory) throw new Error("PlayRolloutSim needs aiFactory");
 
-    // Build per-player AI table
-    if (aiFactory) {
-      this.ais = {
-        0: aiFactory(0),
-        1: aiFactory(1),
-        2: aiFactory(2),
-        3: aiFactory(3)
-      };
-    } else if (playoutAI) {
-      this.ais = {
-        0: playoutAI,
-        1: playoutAI,
-        2: playoutAI,
-        3: playoutAI
-      };
-    } else {
-      throw new Error("Need playoutAI or aiFactory");
-    }
+    this.hands = hands;
+    this.trump = trump;
+    this.makerTeam = makerTeam;
+    this.alonePlayerIndex = alonePlayerIndex;
+    this.sittingOut = sittingOutSeat(alonePlayerIndex);
+    this.playersPerTrick = this.sittingOut === null ? 4 : 3;
 
-    this.trump = this.ctx.trump;
-    this.myIndex = this.ctx.myIndex;
+    this.trickCards = [...trickCards];
+    this.playedCards = [...playedCards];
+    this.voidInfo = {
+      0: { ...voidInfo?.[0] },
+      1: { ...voidInfo?.[1] },
+      2: { ...voidInfo?.[2] },
+      3: { ...voidInfo?.[3] }
+    };
+    this.tricks = [...tricksSoFar];
 
-    this.leader =
-      this.ctx.trickLeader ??
-      ((this.ctx.dealerIndex + 1) % 4);
+    this.leader = leader === this.sittingOut ? this.nextSeat(leader) : leader;
 
-    this.playedCards = [...(this.ctx.playedCards || [])];
-
-    // Remove already played cards
-    for (const t of (this.ctx.trickCards || [])) {
-      const hand = this.hands[t.player];
-      const idx = hand.findIndex(c =>
-        c.rank === t.card.rank && c.suit === t.card.suit
-      );
-      if (idx !== -1) hand.splice(idx, 1);
-    }
+    this.ais = {
+      0: aiFactory(0),
+      1: aiFactory(1),
+      2: aiFactory(2),
+      3: aiFactory(3)
+    };
   }
 
-  totalCardsLeft() {
-    return Object.values(this.hands).reduce((sum,h)=>sum+h.length,0);
+  nextSeat(p) {
+    const next = (p + 1) % 4;
+    return next === this.sittingOut ? (next + 1) % 4 : next;
   }
 
   run() {
 
-    let tricks = [
-      this.ctx.tricksSoFar?.team0 ?? 0,
-      this.ctx.tricksSoFar?.team1 ?? 0
-    ];
+    let trickCards = this.trickCards;
 
-    let trickCards = [...(this.ctx.trickCards || [])];
+    while (trickCards.length || this.hands[this.leader].length) {
 
-    if (trickCards.length > 0) {
-      this.leader = this.finishTrick(trickCards, tricks);
-    }
+      let leadSuit = trickCards.length
+        ? getEffectiveSuit(trickCards[0].card, this.trump)
+        : null;
 
-    while (tricks[0] + tricks[1] < 5) {
+      let player = trickCards.length
+        ? this.nextSeat(trickCards[trickCards.length - 1].player)
+        : this.leader;
 
-      if (this.totalCardsLeft() === 0) break;
+      while (trickCards.length < this.playersPerTrick) {
 
-      trickCards = [];
-      let leadSuit = null;
+        const card = this.playCard(player, trickCards, leadSuit);
 
-      for (let offset = 0; offset < 4; offset++) {
+        if (!leadSuit) leadSuit = getEffectiveSuit(card, this.trump);
 
-        const player = (this.leader + offset) % 4;
-        const hand = this.hands[player];
-        const ai = this.ais[player];
-
-        if (!hand.length) break;
-
-        const action = ai.getAction({
-          phase: "play_card",
-          hand,
-          trump: this.trump,
-          trickCards,
-          leadSuit,
-          trickLeader: this.leader,
-          myIndex: player,
-          played_cards: this.playedCards
-        });
-
-        if (!action || !action.card) {
-          throw new Error("Rollout returned no card");
-        }
-
-        let card = action.card;
-
-        if (!leadSuit) {
-          leadSuit = getEffectiveSuit(card, this.trump);
-        }
-
-        card = this.enforceLegal(player, card, leadSuit);
-
-        this.removeCard(hand, card, trickCards);
-
-        this.playedCards.push(card);
         trickCards.push({ player, card });
+        player = this.nextSeat(player);
       }
-
-      if (trickCards.length < 4) break;
 
       const winOffset = determineTrickWinner(
         trickCards.map(t => t.card),
@@ -118,89 +84,56 @@ export default class PlayRolloutSim {
       );
 
       this.leader = trickCards[winOffset].player;
-      tricks[this.leader % 2]++;
+      this.tricks[this.leader % 2]++;
+
+      trickCards = [];
     }
 
-    return tricks[0] - tricks[1];
+    return this.tricks;
   }
 
-  finishTrick(trickCards, tricks) {
-
-    let leadSuit = getEffectiveSuit(trickCards[0].card, this.trump);
-
-    for (let i = trickCards.length; i < 4; i++) {
-
-      const player = (this.leader + i) % 4;
-      const hand = this.hands[player];
-      const ai = this.ais[player];
-
-      if (!hand.length) break;
-
-      const action = ai.getAction({
-        phase: "play_card",
-        hand,
-        trump: this.trump,
-        trickCards,
-        leadSuit,
-        trickLeader: this.leader,
-        myIndex: player,
-        played_cards: this.playedCards
-      });
-
-      if (!action || !action.card) {
-        throw new Error("finishTrick returned no card");
-      }
-
-      let card = this.enforceLegal(player, action.card, leadSuit);
-
-      this.removeCard(hand, card, trickCards);
-
-      this.playedCards.push(card);
-      trickCards.push({ player, card });
-    }
-
-    if (trickCards.length < 4) return this.leader;
-
-    const winOffset = determineTrickWinner(
-      trickCards.map(t => t.card),
-      leadSuit,
-      this.trump
-    );
-
-    const winner = trickCards[winOffset].player;
-    tricks[winner % 2]++;
-
-    return winner;
-  }
-
-  enforceLegal(player, card, leadSuit) {
+  playCard(player, trickCards, leadSuit) {
 
     const hand = this.hands[player];
 
-    const follow = hand.filter(c =>
-      getEffectiveSuit(c, this.trump) === leadSuit
-    );
+    if (!hand.length) {
+      throw new Error(`Rollout state drift: player ${player} has no cards`);
+    }
 
-    if (!follow.length) return card;
+    const action = this.ais[player].getAction({
+      phase: "play_card",
+      hand,
+      trump: this.trump,
+      trickCards,
+      leadSuit,
+      trickLeader: this.leader,
+      myIndex: player,
+      makerTeam: this.makerTeam,
+      alonePlayerIndex: this.alonePlayerIndex,
+      playedCards: this.playedCards,
+      voidInfo: this.voidInfo,
+      tricksSoFar: { team0: this.tricks[0], team1: this.tricks[1] }
+    });
 
-    const legal = follow.some(c =>
-      c.rank === card.rank && c.suit === card.suit
-    );
-
-    return legal ? card : follow[0];
-  }
-
-  removeCard(hand, card, trickCards) {
-
-    const idx = hand.findIndex(c =>
-      c.rank === card.rank && c.suit === card.suit
-    );
+    const card = action?.card;
+    const idx = card ? hand.findIndex(c => sameCard(c, card)) : -1;
 
     if (idx === -1) {
-      console.error("=== DRIFT DETECTED ===");
-      throw new Error("Rollout removal failed — state drift");
+      throw new Error(`Rollout AI played a card not in hand (player ${player})`);
+    }
+
+    if (leadSuit && getEffectiveSuit(card, this.trump) !== leadSuit) {
+
+      if (hand.some(c => getEffectiveSuit(c, this.trump) === leadSuit)) {
+        throw new Error(`Rollout AI failed to follow suit (player ${player})`);
+      }
+
+      this.voidInfo[player][leadSuit] = true;
     }
 
     hand.splice(idx, 1);
+    this.playedCards.push(card);
+
+    return card;
   }
 }

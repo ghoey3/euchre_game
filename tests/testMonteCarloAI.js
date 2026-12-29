@@ -1,19 +1,23 @@
 import AIGameEngine from "../server/ai/simulation/AIGameEngine.js";
 import MonteCarloAI from "../server/ai/monteCarloAI.js";
 import SimpleAI from "../server/ai/simpleAI.js";
-import { audit } from "../server/ai/auditStats.js";
+import { audit, resetAudit } from "../server/ai/auditStats.js";
 
 
 const NUM_GAMES = 1000;
 
-const THRESHOLDS = [0.3, 0.35, 0.4, 0.45, 0.5];
-// const THRESHOLDS = [0.4];
+// Margin (in expected points) that calling must beat passing by
+const THRESHOLDS = [0, 0.1, 0.2, 0.3, 0.4];
+// const THRESHOLDS = [0.2];
 console.log(`Running threshold sweep with ${NUM_GAMES} games each...\n`);
 
 for (const threshold of THRESHOLDS) {
 
   let monteWins = 0;
   let simpleWins = 0;
+  const monteWinsByTeam = [0, 0];
+
+  resetAudit();
 
   let aggregateStats = {
     totalRounds: 0,
@@ -35,27 +39,32 @@ for (const threshold of THRESHOLDS) {
       console.log(`on game: ${i}`);
     }
 
-    const players = [
-      new MonteCarloAI({
-        simulationsPerCardPlay: 200,
-        simulationsPerOrderUp: 600,
-        callThreshold: threshold
-      }),
-      new SimpleAI(),
-      new MonteCarloAI({
-        simulationsPerCardPlay: 200,
-        simulationsPerOrderUp: 600,
-        callThreshold: threshold
-      }),
-      new SimpleAI()
-    ];
+    // Alternate Monte's team and the first dealer so neither seat nor deal order biases results
+    const monteTeam = i % 2;
 
-    const engine = new AIGameEngine(players, { trackStats: true });
+    const players = [0, 1, 2, 3].map(seat =>
+      seat % 2 === monteTeam
+        ? new MonteCarloAI({
+            simulationsPerMove: 200,
+            simulationsPerOrderUp: 600,
+            callThreshold: threshold
+          })
+        : new SimpleAI()
+    );
+
+    const engine = new AIGameEngine(players, {
+      trackStats: true,
+      dealerIndex: Math.floor(i / 2) % 4
+    });
 
     const finalScore = engine.playGame();
 
-    if (finalScore.team0 > finalScore.team1) {
+    const monteScore = finalScore[`team${monteTeam}`];
+    const simpleScore = finalScore[`team${1 - monteTeam}`];
+
+    if (monteScore > simpleScore) {
       monteWins++;
+      monteWinsByTeam[monteTeam]++;
     } else {
       simpleWins++;
     }
@@ -78,6 +87,10 @@ for (const threshold of THRESHOLDS) {
   console.log("Monte Wins:", monteWins);
   console.log("Simple Wins:", simpleWins);
   console.log("Win Rate:", winRate + "%");
+  console.log(
+    "Win Rate by Monte team:",
+    monteWinsByTeam.map(w => (w / (NUM_GAMES / 2) * 100).toFixed(2) + "%").join(" / ")
+  );
 
   console.log("\n===== ROUND STATS =====");
   console.log("Total Rounds:", aggregateStats.totalRounds);
