@@ -39,9 +39,10 @@ export default class MonteCarloAI extends BaseAI {
     // TacticalPlayoutAI is stateless, so every playout can share one instance
     this.tacticalAI = new TacticalPlayoutAI(this.playoutOptions);
 
-    // How hidden hands are sampled: "random" (only what's been seen) or
-    // "bidding" (also soft-reject deals that contradict the bids so far)
-    this.worldModel = options.worldModel ?? "random";
+    // How hidden hands are sampled: "bidding" (default: also soft-reject deals
+    // that contradict the bids so far) or "random" (only what's been seen;
+    // the old model, kept for head-to-head testing)
+    this.worldModel = options.worldModel ?? "bidding";
     this.beliefs = this.worldModel === "bidding"
       ? { ...DEFAULT_BELIEFS, ...(options.beliefs || {}) }
       : null;

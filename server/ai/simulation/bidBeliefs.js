@@ -6,13 +6,15 @@ import TacticalPlayoutAI from "../tacticalPlayoutAI.js";
 //
 // Strength uses the SimpleAI / TacticalPlayoutAI hand scale (calls at ~95).
 export const DEFAULT_BELIEFS = {
-  keepProb: 0.1,      // chance a deal survives each violated rule
-  callMin: 75,        // a caller (not stick-the-dealer) has at least this in trump
+  keepProb: 0.05,     // chance a deal survives each violated rule
+  callMin: 90,        // a caller (not stick-the-dealer) has at least this in trump
   aloneMin: 110,      // a lone caller has at least this
   passOpp: 105,       // round-1 passer who'd give the upcard to an opponent is below this
   passPartner: 90,    // round-1 passer who'd give the upcard to partner is below this
   dealerPass: 95,     // dealer who turned it down: hand + upcard (best discard) is below this
-  round2Pass: 100     // round-2 passer: every allowed suit is below this
+  round2Pass: 100,    // round-2 passer: every allowed suit is below this
+  trapCap: 110        // a round-1 passer may exceed their limit (saving a better
+                      // suit for round 2) only while still below this
 };
 
 const SUITS = ["hearts", "diamonds", "clubs", "spades"];
@@ -72,8 +74,9 @@ export function makeBeliefChecker({ bids, upcard, dealerIndex }, params = DEFAUL
         limit = seat % 2 === dealerIndex % 2 ? p.passPartner : p.passOpp;
       }
 
-      // Strong in the upcard suit but stronger elsewhere: likely waiting for round 2
-      if (s >= limit && bestOtherSuit(held, upcard.suit) <= s) violations++;
+      // Strong in the upcard suit but stronger elsewhere: likely waiting for
+      // round 2, unless the hand is too strong to pass at all
+      if (s >= limit && (s >= p.trapCap || bestOtherSuit(held, upcard.suit) <= s)) violations++;
     }
 
     return violations;
