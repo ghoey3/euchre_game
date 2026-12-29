@@ -4,7 +4,8 @@ import { getEffectiveSuit } from "../../engine/cardUtils.js";
 import { pointsForTeam } from "../../engine/scoring.js";
 
 const DEBUG_PLAY = false;
-const TRICK_TIEBREAK = 0.05;
+const TRICK_TIEBREAK = 0.05; // in points
+const POINTS = { value: p => p, pointValue: 1 };
 
 function cardStr(c) {
   return `${c.rank}${c.suit}`;
@@ -18,7 +19,8 @@ export default class PlayDecisionSim {
     this.beliefs = beliefs;
   }
 
-  chooseCard(context) {
+  // valuer: { value(signedPoints), pointValue } (default: plain points)
+  chooseCard(context, valuer = POINTS) {
 
     const legal = this.getLegalCards(
       context.hand,
@@ -60,7 +62,7 @@ export default class PlayDecisionSim {
           aiFactory: this.aiFactory
         });
 
-        totals[m] += this.evaluate(rollout.run(), context, myTeam);
+        totals[m] += this.evaluate(rollout.run(), context, myTeam, valuer);
       });
     }
 
@@ -98,9 +100,9 @@ export default class PlayDecisionSim {
     return chosen;
   }
 
-  // Points for our team, with trick margin as a small tiebreaker
+  // Value for our team, with trick margin as a small tiebreaker
   // (and the only signal if the maker is unknown)
-  evaluate(tricks, context, myTeam) {
+  evaluate(tricks, context, myTeam, valuer = POINTS) {
 
     const margin = tricks[myTeam] - tricks[1 - myTeam];
 
@@ -108,12 +110,12 @@ export default class PlayDecisionSim {
       return margin;
     }
 
-    return pointsForTeam(
+    return valuer.value(pointsForTeam(
       tricks,
       context.makerTeam,
       context.alonePlayerIndex ?? null,
       myTeam
-    ) + TRICK_TIEBREAK * margin;
+    )) + TRICK_TIEBREAK * valuer.pointValue * margin;
   }
 
   getLegalCards(hand, leadSuit, trump) {

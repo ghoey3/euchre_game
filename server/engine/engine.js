@@ -285,7 +285,8 @@ export default class GameEngine {
           myIndex: this.dealerIndex,
           makerTeam,
           alonePlayerIndex,
-          bids: [...this.bids]
+          bids: [...this.bids],
+          score: this.scores
         }
       );
 

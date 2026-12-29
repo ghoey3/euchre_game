@@ -133,7 +133,8 @@ export default class AIGameEngine {
         myIndex: this.dealerIndex,
         makerTeam,
         alonePlayerIndex,
-        bids: [...this.bids]
+        bids: [...this.bids],
+        score: this.scores
         });
 
         /* -------- VALIDATE DISCARD -------- */
@@ -317,7 +318,8 @@ export default class AIGameEngine {
             team0: tricksWon[0],
             team1: tricksWon[1]
           },
-          makerTeam
+          makerTeam,
+          score: this.scores
         });
 
         if (!action || action.type !== "play_card" || !action.card) {

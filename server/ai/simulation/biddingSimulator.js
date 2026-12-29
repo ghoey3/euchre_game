@@ -4,10 +4,13 @@ import { pointsForTeam } from "../../engine/scoring.js";
 
 // Simulates the rest of a hand from our bidding decision onward: the remaining
 // bids (rollout AIs for everyone after us), pickup/discard, and play.
-// run() returns the points scored from our team's perspective.
+// run() returns the points scored from our team's perspective, mapped
+// through `value` (e.g. into game-win probability) when one is given.
 export default class BiddingSimulator {
 
-  constructor({ hands, upcard, dealerIndex, myIndex, aiFactory }) {
+  constructor({ hands, upcard, dealerIndex, myIndex, aiFactory, value = p => p }) {
+
+    this.value = value;
 
     this.hands = hands;
     this.upcard = upcard;
@@ -51,12 +54,12 @@ export default class BiddingSimulator {
 
     const tricks = rollout.run();
 
-    return pointsForTeam(
+    return this.value(pointsForTeam(
       tricks,
       bid.makerTeam,
       bid.alonePlayerIndex,
       this.myIndex % 2
-    );
+    ));
   }
 
   // 1 = left of dealer ... 4 = dealer

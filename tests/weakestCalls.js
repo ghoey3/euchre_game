@@ -127,7 +127,8 @@ class RecordingEngine extends AIGameEngine {
 
 function recordingMonte(engineRef) {
 
-  const monte = new MonteCarloAI(SIMS);
+  // Points objective so the EVs shown are expected points, not win probability
+  const monte = new MonteCarloAI({ ...SIMS, objective: "points" });
   const decide = monte.getAction.bind(monte);
 
   monte.getAction = context => {

@@ -8,6 +8,7 @@ import PlayDecisionSim from "./simulation/playDecisionSimulator.js";
 import PlayRolloutSim from "./simulation/playRolloutSimulator.js";
 import { sampleDeal, cloneHands, sameCard, sittingOutSeat } from "./simulation/worldSampler.js";
 import { DEFAULT_BELIEFS } from "./simulation/bidBeliefs.js";
+import { handValuer } from "./winProbability.js";
 
 import { getEffectiveSuit } from "../engine/cardUtils.js";
 import { pointsForTeam } from "../engine/scoring.js";
@@ -47,6 +48,11 @@ export default class MonteCarloAI extends BaseAI {
       ? { ...DEFAULT_BELIEFS, ...(options.beliefs || {}) }
       : null;
 
+    // What simulated hands are scored by: "win" (default: our chance of winning
+    // the game after the hand) or "points" (points for the hand; the old
+    // objective, kept for head-to-head testing)
+    this.objective = options.objective ?? "win";
+
     this.fallbackAI = new SimpleAI();
     this.bidCounter = 0;
 
@@ -70,6 +76,18 @@ export default class MonteCarloAI extends BaseAI {
     });
   }
 
+  // Maps a hand's signed points for our team to the value we maximize
+  valuer(context) {
+    if (this.objective === "points" || !context.score) {
+      return { value: p => p, pointValue: 1 };
+    }
+    return handValuer({
+      score: context.score,
+      myTeam: context.myIndex % 2,
+      dealerIndex: context.dealerIndex
+    });
+  }
+
   createAIFactory() {
     return () => this.createRolloutAI();
   }
@@ -80,6 +98,7 @@ export default class MonteCarloAI extends BaseAI {
   evaluateBids(context, round, options) {
 
     const totals = options.map(() => 0);
+    const { value } = this.valuer(context);
 
     for (let i = 0; i < this.simOrder; i++) {
 
@@ -92,7 +111,8 @@ export default class MonteCarloAI extends BaseAI {
           upcard: context.upcard,
           dealerIndex: context.dealerIndex,
           myIndex: context.myIndex,
-          aiFactory: this.createAIFactory()
+          aiFactory: this.createAIFactory(),
+          value
         });
 
         totals[o] += sim.run(round, action);
@@ -113,8 +133,10 @@ export default class MonteCarloAI extends BaseAI {
       if (evs[o] > evs[best]) best = o;
     }
 
+    // callThreshold is in points; convert to this score's units
+    const threshold = this.callThreshold * this.valuer(context).pointValue;
     const passEV = canPass ? evs[0] : -Infinity;
-    const decision = evs[best] - passEV > this.callThreshold
+    const decision = evs[best] - passEV > threshold
       ? options[best]
       : options[0];
 
@@ -196,6 +218,7 @@ export default class MonteCarloAI extends BaseAI {
     }
 
     const totals = hand.map(() => 0);
+    const { value } = this.valuer(context);
 
     for (let i = 0; i < this.simDiscard; i++) {
 
@@ -220,12 +243,12 @@ export default class MonteCarloAI extends BaseAI {
           aiFactory: this.createAIFactory()
         });
 
-        totals[d] += pointsForTeam(
+        totals[d] += value(pointsForTeam(
           rollout.run(),
           makerTeam,
           alonePlayerIndex,
           myIndex % 2
-        );
+        ));
       });
     }
 
@@ -241,7 +264,7 @@ export default class MonteCarloAI extends BaseAI {
 
   playCard(context) {
 
-    const card = this.playDecision.chooseCard(context);
+    const card = this.playDecision.chooseCard(context, this.valuer(context));
 
     audit.plays++;
 
