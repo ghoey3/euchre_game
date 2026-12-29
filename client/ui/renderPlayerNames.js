@@ -1,34 +1,29 @@
+import { seatEl } from "./seatMap.js";
+
+// Fills each seat's nameplate: team dot, name, and a slot for tags.
 export function renderPlayerNames(players, mySeatIndex) {
-  if (!players) return;
-
-  const layer = document.getElementById("player-names-layer");
-  if (!layer) return;
-
-  // 🔥 Clear everything
-  layer.innerHTML = "";
+  if (!players || mySeatIndex == null) return;
 
   players.forEach(player => {
-    const relative = (player.seatIndex - mySeatIndex + 4) % 4;
+    const seat = seatEl(player.seatIndex, mySeatIndex);
+    if (!seat) return;
 
-    const teamClass =
-      player.seatIndex % 2 === 0
-        ? "team-0"
-        : "team-1";
+    const mine = player.seatIndex % 2 === mySeatIndex % 2;
+    seat.classList.toggle("team-us", mine);
+    seat.classList.toggle("team-them", !mine);
 
-    const idMap = {
-      0: "name-bottom",
-      1: "name-left",
-      2: "name-top",
-      3: "name-right"
-    };
+    const plate = seat.querySelector(".nameplate");
+    const name = player.seatIndex === mySeatIndex ? `${player.name} (you)` : player.name;
 
-    const id = idMap[relative];
-
-    const nameDiv = document.createElement("div");
-    nameDiv.id = id;
-    nameDiv.className = `player-name ${teamClass}`;
-    nameDiv.textContent = player.name;
-
-    layer.appendChild(nameDiv);
+    plate.innerHTML = "";
+    const dot = document.createElement("span");
+    dot.className = "team-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.className = "np-name";
+    label.textContent = name;
+    const tags = document.createElement("span");
+    tags.className = "np-tags";
+    plate.append(dot, label, tags);
   });
 }

@@ -1,43 +1,32 @@
+import { fillCardFace, cardLabel } from "./cardElement.js";
+
+let lastClicked = null;
+
+// The card the player clicked most recently (used to shake a wrong card)
+export function getLastClicked() {
+  return lastClicked;
+}
+
 export default function renderHand(hand, socket, phase) {
 
   const bottomSeat = document.getElementById("player-bottom");
+  const handContainer = bottomSeat.querySelector(".hand");
 
-  // Ensure .hand container exists
-  let handContainer = bottomSeat.querySelector(".hand");
-
-  if (!handContainer) {
-    handContainer = document.createElement("div");
-    handContainer.className = "hand";
-    bottomSeat.appendChild(handContainer);
-  }
-
-  // Clear only cards
   handContainer.innerHTML = "";
 
   hand.forEach(card => {
 
-    const div = document.createElement("div");
-    div.className = "card";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "card";
+    btn.dataset.rank = card.rank;
+    btn.dataset.suit = card.suit;
+    btn.setAttribute("aria-label", `${phase === "discard" ? "Discard" : "Play"} ${cardLabel(card)}`);
+    fillCardFace(btn, card);
 
-    const isRed =
-      card.suit === "hearts" ||
-      card.suit === "diamonds";
+    btn.onclick = () => {
 
-    div.classList.add(isRed ? "red" : "black");
-
-    const suitSymbol = {
-      hearts: "♥",
-      diamonds: "♦",
-      clubs: "♣",
-      spades: "♠"
-    }[card.suit];
-
-    div.innerHTML = `
-      <div class="rank">${card.rank}</div>
-      <div class="suit">${suitSymbol}</div>
-    `;
-
-    div.onclick = () => {
+      lastClicked = { rank: card.rank, suit: card.suit };
 
       if (phase === "discard") {
 
@@ -62,6 +51,6 @@ export default function renderHand(hand, socket, phase) {
       }
     };
 
-    handContainer.appendChild(div);
+    handContainer.appendChild(btn);
   });
 }

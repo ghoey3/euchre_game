@@ -1,105 +1,47 @@
-export function highlightDealer(dealerIndex, mySeatIndex) {
+import { seatEl, relativeSeat } from "./seatMap.js";
+import { updateSeatMarkers } from "./renderSeatMarkers.js";
 
-  document.querySelectorAll(".seat")
-    .forEach(s => s.classList.remove("dealer-seat"));
+let flashedFor = null;
 
-  const relative = (dealerIndex - mySeatIndex + 4) % 4;
+// Marks a loner: "Alone" and "Sitting out" tags, plus a one-time burst and felt flash.
+export function renderAloneIndicator(aloneIndex, mySeatIndex) {
+  updateSeatMarkers({ alonePlayerIndex: aloneIndex ?? null, mySeatIndex });
 
-  const seatMap = {
-    0: "player-bottom",
-    1: "player-left",
-    2: "player-top",
-    3: "player-right"
-  };
+  if (aloneIndex == null) {
+    flashedFor = null;
+    return;
+  }
 
-  const seat = document.getElementById(seatMap[relative]);
-  if (seat) seat.classList.add("dealer-seat");
-}
+  if (flashedFor === aloneIndex) return;
+  flashedFor = aloneIndex;
 
-export function highlightLeader(leaderIndex, mySeatIndex) {
+  const plate = seatEl(aloneIndex, mySeatIndex)?.querySelector(".nameplate");
+  if (plate) {
+    const burst = document.createElement("span");
+    burst.className = "np-burst";
+    burst.setAttribute("aria-hidden", "true");
+    plate.appendChild(burst);
+    setTimeout(() => burst.remove(), 3500);
+  }
 
-  clearLeaderHighlight();
-
-  const relative = (leaderIndex - mySeatIndex + 4) % 4;
-
-  const seatMap = {
-    0: "player-bottom",
-    1: "player-left",
-    2: "player-top",
-    3: "player-right"
-  };
-
-  const seat = document.getElementById(seatMap[relative]);
-
-  if (seat) {
-    seat.classList.add("leader-seat");
+  const felt = document.querySelector("#table .felt");
+  if (felt) {
+    const side = { 0: "50% 90%", 1: "18% 50%", 2: "50% 10%", 3: "82% 50%" }[relativeSeat(aloneIndex, mySeatIndex)];
+    const flash = document.createElement("div");
+    flash.className = "felt-flash";
+    flash.style.background = `radial-gradient(ellipse at ${side}, rgba(243,218,142,.9), rgba(243,218,142,0) 60%)`;
+    felt.appendChild(flash);
+    setTimeout(() => flash.remove(), 1800);
   }
 }
 
-export function clearLeaderHighlight() {
-  document.querySelectorAll(".seat").forEach(seat =>
-    seat.classList.remove("leader-seat")
-  );
-}
-
-export function renderAloneIndicator(aloneIndex, mySeatIndex) {
-  // Clear previous states
-  document.querySelectorAll(".hand").forEach(hand => {
-    hand.classList.remove("alone-hand");
-    hand.classList.remove("partner-faded");
-  });
-
-  if (aloneIndex === null || aloneIndex === undefined) return;
-
-  const aloneRelative = (aloneIndex - mySeatIndex + 4) % 4;
-  const partnerIndex = (aloneIndex + 2) % 4;
-  const partnerRelative = (partnerIndex - mySeatIndex + 4) % 4;
-
-  const seatMap = {
-    0: "player-bottom",
-    1: "player-left",
-    2: "player-top",
-    3: "player-right"
-  };
-
-  // Alone hand
-  const aloneSeat = document.getElementById(seatMap[aloneRelative]);
-  const aloneHand = aloneSeat?.querySelector(".hand");
-  if (aloneHand) aloneHand.classList.add("alone-hand");
-
-  // Partner hand
-  const partnerSeat = document.getElementById(seatMap[partnerRelative]);
-  const partnerHand = partnerSeat?.querySelector(".hand");
-  if (partnerHand) partnerHand.classList.add("partner-faded");
-}
-
+// The halo goes on whoever acts next.
 export function highlightActivePlayer(playerIndex, mySeatIndex) {
-
-  document.querySelectorAll(".hand").forEach(hand =>
-    hand.classList.remove("active-hand")
-  );
-
-  if (playerIndex === null || playerIndex === undefined) return;
-
-  const relative = (playerIndex - mySeatIndex + 4) % 4;
-
-  const seatMap = {
-    0: "player-bottom",
-    1: "player-left",
-    2: "player-top",
-    3: "player-right"
-  };
-
-  const seat = document.getElementById(seatMap[relative]);
-  const hand = seat?.querySelector(".hand");
-
-  if (!hand) return;
-
-  hand.classList.add("active-hand");
+  clearActiveHighlight();
+  if (playerIndex == null || mySeatIndex == null) return;
+  seatEl(playerIndex, mySeatIndex)?.classList.add("is-turn");
 }
 
 export function clearActiveHighlight() {
-  document.querySelectorAll(".hand").forEach(hand =>
-    hand.classList.remove("active-hand")
-  );
+  document.querySelectorAll(".seat.is-turn").forEach(s => s.classList.remove("is-turn"));
 }

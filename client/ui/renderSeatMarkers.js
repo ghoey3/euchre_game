@@ -1,55 +1,42 @@
-export function updateSeatMarkers({ dealerIndex, leaderIndex, mySeatIndex }) {
-  clearSeatMarkers();
+import { seatEl } from "./seatMap.js";
 
-  const seatMap = {
-    0: "player-bottom",
-    1: "player-left",
-    2: "player-top",
-    3: "player-right"
-  };
+// Tags on each nameplate: Dealer, Called, Alone, Sitting out.
+// Callers pass only what changed; everything else is remembered.
+const tagState = { dealerIndex: null, callerIndex: null, alonePlayerIndex: null, mySeatIndex: null };
 
-  const roles = [
-    { index: dealerIndex, type: "dealer" },
-    { index: leaderIndex, type: "leader" }
-  ];
+export function updateSeatMarkers(changes) {
+  for (const key of Object.keys(tagState)) {
+    if (changes[key] !== undefined) tagState[key] = changes[key];
+  }
 
-  roles.forEach(({ index, type }) => {
-    if (index == null) return;
+  const { dealerIndex, callerIndex, alonePlayerIndex, mySeatIndex } = tagState;
+  if (mySeatIndex == null) return;
 
-    const relative = (index - mySeatIndex + 4) % 4;
-    const seat = document.getElementById(seatMap[relative]);
-    if (!seat) return;
+  const partnerOut = alonePlayerIndex == null ? null : (alonePlayerIndex + 2) % 4;
 
-    let markerContainer = seat.querySelector(".seat-markers");
+  for (let seatIndex = 0; seatIndex < 4; seatIndex++) {
+    const seat = seatEl(seatIndex, mySeatIndex);
+    const slot = seat?.querySelector(".np-tags");
+    if (!slot) continue;
 
-    if (!markerContainer) {
-      markerContainer = document.createElement("div");
-      markerContainer.className = "seat-markers";
-      seat.prepend(markerContainer);
+    const tags = [];
+    if (seatIndex === partnerOut) tags.push(["Sitting out", "tag-out"]);
+    else if (seatIndex === dealerIndex) tags.push(["Dealer", "tag-dealer"]);
+    if (seatIndex === alonePlayerIndex) tags.push(["Alone", "tag-alone"]);
+    else if (seatIndex === callerIndex) tags.push(["Called", "tag-called"]);
+
+    slot.innerHTML = "";
+    for (const [text, cls] of tags) {
+      const tag = document.createElement("span");
+      tag.className = `np-tag ${cls}`;
+      tag.textContent = text;
+      slot.appendChild(tag);
     }
 
-    const marker = document.createElement("div");
-    marker.classList.add("seat-marker");
-
-    if (type === "dealer") {
-      marker.classList.add("marker-dealer");
-      marker.textContent = "D";
-    } else {
-      marker.classList.add("marker-leader");
-      marker.textContent = "L";
-    }
-
-    markerContainer.appendChild(marker);
-  });
+    seat.classList.toggle("is-sitting-out", seatIndex === partnerOut);
+  }
 }
 
 export function clearSeatMarkers() {
-  document.querySelectorAll(".seat").forEach(seat => {
-
-    const container = seat.querySelector(".seat-markers");
-
-    if (!container) return;
-
-    container.innerHTML = "";
-  });
+  updateSeatMarkers({ dealerIndex: null, callerIndex: null, alonePlayerIndex: null });
 }
