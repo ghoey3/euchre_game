@@ -7,6 +7,7 @@ import BiddingSimulator from "./simulation/biddingSimulator.js";
 import PlayDecisionSim from "./simulation/playDecisionSimulator.js";
 import PlayRolloutSim from "./simulation/playRolloutSimulator.js";
 import { sampleDeal, cloneHands, sameCard, sittingOutSeat } from "./simulation/worldSampler.js";
+import { DEFAULT_BELIEFS } from "./simulation/bidBeliefs.js";
 
 import { getEffectiveSuit } from "../engine/cardUtils.js";
 import { pointsForTeam } from "../engine/scoring.js";
@@ -38,12 +39,20 @@ export default class MonteCarloAI extends BaseAI {
     // TacticalPlayoutAI is stateless, so every playout can share one instance
     this.tacticalAI = new TacticalPlayoutAI(this.playoutOptions);
 
+    // How hidden hands are sampled: "random" (only what's been seen) or
+    // "bidding" (also soft-reject deals that contradict the bids so far)
+    this.worldModel = options.worldModel ?? "random";
+    this.beliefs = this.worldModel === "bidding"
+      ? { ...DEFAULT_BELIEFS, ...(options.beliefs || {}) }
+      : null;
+
     this.fallbackAI = new SimpleAI();
     this.bidCounter = 0;
 
     this.playDecision = new PlayDecisionSim({
       simulations: this.simPlay,
-      aiFactory: this.createAIFactory()
+      aiFactory: this.createAIFactory(),
+      beliefs: this.beliefs
     });
   }
 
@@ -73,7 +82,7 @@ export default class MonteCarloAI extends BaseAI {
 
     for (let i = 0; i < this.simOrder; i++) {
 
-      const deal = sampleDeal(context);
+      const deal = sampleDeal(context, this.beliefs);
 
       options.forEach((action, o) => {
 
@@ -190,7 +199,11 @@ export default class MonteCarloAI extends BaseAI {
     for (let i = 0; i < this.simDiscard; i++) {
 
       // hand already includes the picked-up upcard
-      const deal = sampleDeal({ hand, myIndex });
+      const deal = sampleDeal({
+        hand, myIndex, dealerIndex,
+        upcard: context.upcard,
+        bids: context.bids
+      }, this.beliefs);
 
       hand.forEach((discard, d) => {
 

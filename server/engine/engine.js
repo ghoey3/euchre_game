@@ -162,6 +162,7 @@ export default class GameEngine {
       dealerIndex: this.dealerIndex,
       myIndex: playerIndex,
       alonePlayerIndex,
+      bids: [...(this.bids || [])],
       ...trickState,
       score: this.scores
     };
@@ -209,6 +210,7 @@ export default class GameEngine {
 
     this.upcardTaken = false;
     this.discardedCard = null;
+    this.bids = []; // public bidding history: { seat, round, call, suit?, alone, forced? }
 
     /* -------- FIRST ROUND (ORDER UP) -------- */
 
@@ -235,6 +237,8 @@ export default class GameEngine {
           alone: action.alone || false
         });
       }
+
+      this.bids.push({ seat: playerIndex, round: 1, call: !!action.call, alone: !!action.alone });
 
       // If they DID NOT call, continue loop
       if (!action.call) {
@@ -280,7 +284,8 @@ export default class GameEngine {
           dealerIndex: this.dealerIndex,
           myIndex: this.dealerIndex,
           makerTeam,
-          alonePlayerIndex
+          alonePlayerIndex,
+          bids: [...this.bids]
         }
       );
 
@@ -323,6 +328,7 @@ export default class GameEngine {
         context.phase = "call_trump";
 
         let action = await this.getAction(playerIndex, context);
+        let forced = false;
 
         // Stick the dealer
         if (i === 4 && !action.call) {
@@ -330,7 +336,13 @@ export default class GameEngine {
           context.phase = "call_trump_forced";
 
           action = await this.getAction(playerIndex, context);
+          forced = true;
         }
+
+        this.bids.push({
+          seat: playerIndex, round: 2, call: !!action.call,
+          suit: action.suit, alone: !!action.alone, forced
+        });
 
         // 🔹 Broadcast speech exactly once
         this.room.broadcast({
@@ -393,6 +405,7 @@ export default class GameEngine {
 
     // Public information every player can track
     const playedCards = [];
+    const playedBy = { 0: [], 1: [], 2: [], 3: [] };
     const voidInfo = { 0: {}, 1: {}, 2: {}, 3: {} };
 
     const partnerIndex =
@@ -437,6 +450,7 @@ export default class GameEngine {
               trickLeader: leader,
               makerTeam,
               playedCards: [...playedCards],
+              playedBy: { 0: [...playedBy[0]], 1: [...playedBy[1]], 2: [...playedBy[2]], 3: [...playedBy[3]] },
               voidInfo: JSON.parse(JSON.stringify(voidInfo)),
               tricksSoFar: { team0: tricksWon[0], team1: tricksWon[1] },
               upcardTaken: this.upcardTaken,
@@ -495,6 +509,7 @@ export default class GameEngine {
         }
 
         playedCards.push(card);
+        playedBy[playerIndex].push(card);
 
         trickCards.push({
           player: playerIndex,

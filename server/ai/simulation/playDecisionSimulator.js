@@ -12,9 +12,10 @@ function cardStr(c) {
 
 export default class PlayDecisionSim {
 
-  constructor({ simulations = 200, aiFactory }) {
+  constructor({ simulations = 200, aiFactory, beliefs = null }) {
     this.simulations = simulations;
     this.aiFactory = aiFactory;
+    this.beliefs = beliefs;
   }
 
   chooseCard(context) {
@@ -33,7 +34,7 @@ export default class PlayDecisionSim {
     for (let i = 0; i < this.simulations; i++) {
 
       // Same sampled world for every candidate move (common random numbers)
-      const world = sampleWorld(context);
+      const world = sampleWorld(context, this.beliefs);
 
       legal.forEach((move, m) => {
 

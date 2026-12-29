@@ -3,6 +3,7 @@
 //
 // usage: node tests/weakestCalls.js [games=100] [show=8] [--full]
 //   --full  use MonteCarloAI's default simulation counts (slower)
+//   --json=<file>  also write every recorded call (weakest first) as JSON
 //   NO_COLOR=1 / FORCE_COLOR=1 turn colors off / on
 
 import AIGameEngine from "../server/ai/simulation/AIGameEngine.js";
@@ -11,11 +12,13 @@ import SimpleAI from "../server/ai/simpleAI.js";
 import TacticalPlayoutAI from "../server/ai/tacticalPlayoutAI.js";
 import { getEffectiveSuit, isRightBower, isLeftBower } from "../server/engine/cardUtils.js";
 import { scoreHand } from "../server/engine/scoring.js";
+import { writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2).filter(a => !a.startsWith("--"));
 const NUM_GAMES = Number(args[0] ?? 100);
 const SHOW = Number(args[1] ?? 8);
 const FULL = process.argv.includes("--full");
+const JSON_FILE = process.argv.find(a => a.startsWith("--json="))?.slice("--json=".length);
 
 const SIMS = FULL
   ? {}
@@ -264,3 +267,44 @@ console.log("\n" + box("Summary", [
 ]) + "\n");
 
 ranked.slice(0, SHOW).forEach((call, i) => console.log(render(call, i + 1) + "\n"));
+
+if (JSON_FILE) {
+
+  const plain = c => `${c.rank}${SUIT_SYMBOL[c.suit]}`;
+
+  const upcardGoesTo = call => {
+    if (call.round !== 1) return "none";
+    const { myIndex, dealerIndex } = call.context;
+    if (myIndex === dealerIndex) return "self";
+    return myIndex % 2 === dealerIndex % 2 ? "partner" : "opponent";
+  };
+
+  const records = ranked.map(call => {
+    const myTeam = call.context.myIndex % 2;
+    return {
+      strength: call.strength,
+      round: call.round,
+      seat: SEAT_NAMES[biddingPosition(call.context.myIndex, call.context.dealerIndex)],
+      upcardGoesTo: upcardGoesTo(call),
+      upcard: plain(call.context.upcard),
+      trump: call.trump,
+      alone: call.alone,
+      hand: call.context.hand.map(plain),
+      playingHand: playingHand(call).map(plain),
+      trumpSummary: describeTrump(playingHand(call), call.trump),
+      score: { us: call.context.score[`team${myTeam}`], them: call.context.score[`team${1 - myTeam}`] },
+      evs: call.bid.options.map((o, i) => ({
+        option: o.call ? `${o.suit ?? "order"}${o.alone ? " alone" : ""}` : "pass",
+        ev: Number(call.bid.evs[i].toFixed(3)),
+        chosen: o === call.bid.decision
+      })),
+      result: {
+        makerTricks: call.result.makerTricks,
+        points: call.result.team === myTeam ? call.result.points : -call.result.points
+      }
+    };
+  });
+
+  writeFileSync(JSON_FILE, JSON.stringify(records, null, 2));
+  console.log(dim(`Wrote ${records.length} calls to ${JSON_FILE}`));
+}

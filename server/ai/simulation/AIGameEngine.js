@@ -63,6 +63,7 @@ export default class AIGameEngine {
 
     this.upcardTaken = false;
     this.discardedCard = null;
+    this.bids = []; // public bidding history: { seat, round, call, suit?, alone, forced? }
 
     const deck = shuffle(createDeck());
     const hands = this.dealCards(deck);
@@ -85,7 +86,8 @@ export default class AIGameEngine {
         upcard,
         dealerIndex: this.dealerIndex,
         myIndex: playerIndex,
-        score: this.scores
+        score: this.scores,
+        bids: [...this.bids]
         };
 
         const action = this.players[playerIndex].getAction(context);
@@ -103,6 +105,8 @@ export default class AIGameEngine {
             `Player ${playerIndex} order_up missing call boolean`
         );
         }
+
+        this.bids.push({ seat: playerIndex, round: 1, call: action.call, alone: !!action.alone });
 
         if (!action.call) continue;
 
@@ -128,7 +132,8 @@ export default class AIGameEngine {
         dealerIndex: this.dealerIndex,
         myIndex: this.dealerIndex,
         makerTeam,
-        alonePlayerIndex
+        alonePlayerIndex,
+        bids: [...this.bids]
         });
 
         /* -------- VALIDATE DISCARD -------- */
@@ -173,7 +178,8 @@ export default class AIGameEngine {
             upcard,
             dealerIndex: this.dealerIndex,
             myIndex: playerIndex,
-            score: this.scores
+            score: this.scores,
+            bids: [...this.bids]
         };
 
         let action = this.players[playerIndex].getAction({
@@ -200,7 +206,13 @@ export default class AIGameEngine {
             }
 
             action.call = true; // forced must call
+            action.forced = true;
         }
+
+        this.bids.push({
+            seat: playerIndex, round: 2, call: action.call,
+            suit: action.suit, alone: !!action.alone, forced: !!action.forced
+        });
 
         if (!action.call) continue;
 
@@ -262,6 +274,7 @@ export default class AIGameEngine {
 
     // Public information every player can track
     const playedCards = [];
+    const playedBy = { 0: [], 1: [], 2: [], 3: [] };
     const voidInfo = { 0:{},1:{},2:{},3:{} };
 
     const partnerIndex =
@@ -289,6 +302,8 @@ export default class AIGameEngine {
           trickCards: [...trickCards],
           leadSuit,
           playedCards: [...playedCards],
+          playedBy: { 0: [...playedBy[0]], 1: [...playedBy[1]], 2: [...playedBy[2]], 3: [...playedBy[3]] },
+          bids: this.bids,
           trickLeader: leader,
           myIndex: playerIndex,
           dealerIndex: this.dealerIndex,
@@ -345,6 +360,7 @@ export default class AIGameEngine {
 
         trickCards.push({ player: playerIndex, card });
         playedCards.push(card);
+        playedBy[playerIndex].push(card);
       }
 
       const winnerOffset = determineTrickWinner(

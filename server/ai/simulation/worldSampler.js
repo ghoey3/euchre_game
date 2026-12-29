@@ -1,7 +1,9 @@
 import { createDeck, shuffle } from "../../engine/deck.js";
 import { getEffectiveSuit } from "../../engine/cardUtils.js";
+import { makeBeliefChecker, dealWeight, DEFAULT_BELIEFS } from "./bidBeliefs.js";
 
 const MAX_DEAL_ATTEMPTS = 50;
+const MAX_BELIEF_ATTEMPTS = 50;
 
 export function sameCard(a, b) {
   return a.rank === b.rank && a.suit === b.suit;
@@ -74,19 +76,56 @@ function unseenCards(seen) {
   return createDeck().filter(c => !containsCard(seen, c));
 }
 
+// Soft rejection: draw deals until one survives its bidding weight. After
+// MAX_BELIEF_ATTEMPTS, keep the most consistent deal seen.
+// draw() -> candidate, held(candidate) -> { seat: cards each seat bid with }
+function sampleConsistent(draw, held, context, beliefs) {
+
+  const checker = beliefs ? makeBeliefChecker(context, beliefs) : null;
+  if (!checker) return draw();
+
+  const keepProb = beliefs.keepProb ?? DEFAULT_BELIEFS.keepProb;
+  let best = null;
+  let bestWeight = -1;
+
+  for (let attempt = 0; attempt < MAX_BELIEF_ATTEMPTS; attempt++) {
+    const candidate = draw();
+    const w = dealWeight(checker, held(candidate), keepProb);
+    if (Math.random() < w) return candidate;
+    if (w > bestWeight) {
+      best = candidate;
+      bestWeight = w;
+    }
+  }
+
+  return best;
+}
+
 /* ================= BIDDING ================= */
 
 // Before play: everyone else holds 5 unknown cards. The upcard (if given) is
 // face up; during the dealer's discard it's already in `hand`.
-export function sampleDeal({ hand, upcard = null, myIndex }) {
+// With `beliefs`, deals that contradict context.bids are soft-rejected.
+export function sampleDeal(context, beliefs = null) {
+
+  const { hand, myIndex } = context;
+  const upcard = context.upcard ?? null;
 
   const needs = {};
   for (let p = 0; p < 4; p++) {
     if (p !== myIndex) needs[p] = 5;
   }
 
-  const seen = upcard ? [...hand, upcard] : hand;
-  const dealt = dealHidden(unseenCards(seen), needs, {}, null);
+  // During the dealer's discard the upcard is already in `hand`
+  const seen = upcard && !containsCard(hand, upcard) ? [...hand, upcard] : hand;
+  const pool = unseenCards(seen);
+
+  const dealt = sampleConsistent(
+    () => dealHidden(pool, needs, {}, null),
+    d => d,
+    context,
+    beliefs
+  );
 
   return { ...dealt, [myIndex]: [...hand] };
 }
@@ -94,7 +133,9 @@ export function sampleDeal({ hand, upcard = null, myIndex }) {
 /* ================= CARD PLAY ================= */
 
 // Mid-round: deal the hidden cards consistently with everything this seat has seen.
-export function sampleWorld(context) {
+// With `beliefs`, deals that contradict context.bids are soft-rejected; each
+// seat's bidding hand is its sampled cards plus what it has already played.
+export function sampleWorld(context, beliefs = null) {
 
   const { hand, myIndex, trump, upcard, dealerIndex } = context;
 
@@ -138,11 +179,23 @@ export function sampleWorld(context) {
     seen.push(upcard);
   }
 
-  const dealt = dealHidden(unseenCards(seen), needs, voidInfo, trump);
+  const pool = unseenCards(seen);
+  const playedBy = context.playedBy || {};
 
-  for (const p of Object.keys(dealt)) {
-    hands[p].push(...dealt[p]);
-  }
+  const build = () => {
+    const dealt = dealHidden(pool, needs, voidInfo, trump);
+    const world = cloneHands(hands);
+    for (const p of Object.keys(dealt)) world[p].push(...dealt[p]);
+    return world;
+  };
 
-  return hands;
+  const heldAtBidding = world => {
+    const held = {};
+    for (const p of Object.keys(needs)) {
+      held[p] = [...world[p], ...(playedBy[p] || [])];
+    }
+    return held;
+  };
+
+  return sampleConsistent(build, heldAtBidding, context, beliefs);
 }
