@@ -1,13 +1,11 @@
 import renderControls from "./ui/renderControls.js";
 import renderTrick from "./ui/renderTrick.js";
-import renderHand from "./ui/renderHand.js";
-import renderScores from "./ui/renderScores.js";
+import renderHand, { getLastClicked } from "./ui/renderHand.js";
+import renderStatus, { recordHand } from "./ui/renderStatus.js";
 import renderBacks from "./ui/renderBacks.js";
-import renderTrump from "./ui/renderTrump.js";
 import { renderUpcard, clearUpcard } from "./ui/renderUpcard.js";
 import { renderAloneIndicator, highlightActivePlayer, clearActiveHighlight } from "./ui/renderIndicators.js";
 import { renderSpeechBubble } from "./ui/renderSpeechBubble.js";
-import { renderTrickInfo } from "./ui/renderTrickInfo.js";
 import { renderPlayerNames } from "./ui/renderPlayerNames.js";
 import { updateSeatMarkers } from "./ui/renderSeatMarkers.js";  
 import { renderCutCardAnimation, clearCutCard} from "./ui/renderCutCardAnimation.js"
@@ -46,7 +44,9 @@ const joinCodeInput = document.getElementById("join-code-input");
 playAiBtn.onclick = () => {
   const name = nameInput.value.trim() || "Player";
 
-  socket.emit("start_vs_ai", { name });
+  const aiType = document.getElementById("vs-ai-type").value;
+
+  socket.emit("start_vs_ai", { name, aiType });
 
 };
 
@@ -137,6 +137,7 @@ function renderLobby() {
     };
   }
 
+  team0Label.classList.add((myTeam ?? 0) === 0 ? "is-us" : "is-them");
   document.querySelector(".lobby-table").appendChild(team0Label);
 
 
@@ -163,11 +164,16 @@ function renderLobby() {
     };
   }
 
+  team1Label.classList.add((myTeam ?? 0) === 1 ? "is-us" : "is-them");
   document.querySelector(".lobby-table").appendChild(team1Label);
   // Show lobby code
-  codeDisplay.textContent = lobbyState.code
-    ? `Lobby Code: ${lobbyState.code}`
-    : "";
+  codeDisplay.innerHTML = "";
+  if (lobbyState.code) {
+    codeDisplay.append("Lobby code");
+    const code = document.createElement("strong");
+    code.textContent = lobbyState.code;
+    codeDisplay.appendChild(code);
+  }
 
   const amHost = socket.id === lobbyState.hostSocketId;
 
@@ -191,12 +197,13 @@ function renderLobby() {
       .join(" ");
 
     seatEl.classList.add("lobby-seat");
+    seatEl.classList.add(seatIndex % 2 === (myTeam ?? 0) ? "is-us" : "is-them");
 
     seatEl.innerHTML = "";
 
     if (!player) {
       seatEl.classList.add("empty");
-      seatEl.innerHTML = `<span>Empty Seat</span>`;
+      seatEl.innerHTML = `<span>Empty seat</span>`;
     } else {
 
       seatEl.classList.add(player.type);
@@ -382,6 +389,8 @@ socket.on("game_event", (message) => {
       state.players = message.players;
 
       renderPlayerNames(state.players, state.mySeatIndex);
+      updateSeatMarkers({ mySeatIndex: state.mySeatIndex });
+      renderStatus(state);
 
       break;
 
@@ -391,17 +400,19 @@ socket.on("game_event", (message) => {
     case "game_start":
       state.gameMode = message.gameMode;
       setAppState("game");
-      statusDiv.textContent = "Game started!";
+      statusDiv.textContent = "";
       state.teamNames = message.teamNames;
       state.mySeatIndex = message.seatIndex;
       state.players = message.players;   
 
       state.scores = { team0: 0, team1: 0 };
-      renderScores(state.scores, state.teamNames);
+      state.history = [];
+      renderStatus(state);
 
       state.cardCounts = { 0:5, 1:5, 2:5, 3:5 };
 
-      renderPlayerNames(state.players, state.mySeatIndex); 
+      renderPlayerNames(state.players, state.mySeatIndex);
+      updateSeatMarkers({ mySeatIndex: state.mySeatIndex });
 
       renderHand(state.hand, socket);
       // updateBacks(state);
@@ -423,7 +434,10 @@ socket.on("game_event", (message) => {
         trump: null,
         makerTeam: null,
         tricks: { team0: 0, team1: 0 },
-        alonePlayerIndex: null
+        alonePlayerIndex: null,
+        callerIndex: null,
+        roundTwo: false,
+        trickWinners: []
       };
 
       state.upcard = message.upcard;
@@ -431,13 +445,15 @@ socket.on("game_event", (message) => {
 
       updateSeatMarkers({
         dealerIndex: state.round.dealerIndex,
-        leaderIndex: null,
+        callerIndex: null,
+        alonePlayerIndex: null,
         mySeatIndex: state.mySeatIndex
       });
+      highlightActivePlayer((state.round.dealerIndex + 1) % 4, state.mySeatIndex);
       renderUpcard(state.upcard, state.round.dealerIndex, state.mySeatIndex);
       updateBacks(state);
 
-      renderTrickInfo(state.round);
+      renderStatus(state);
       renderAloneIndicator(null, state.mySeatIndex);
       break;
 
@@ -470,11 +486,11 @@ socket.on("game_event", (message) => {
       state.phase = context.phase;
       state.hand = context.hand || [];
 
-      renderTrump(context.trump || null);
       renderHand(state.hand, socket, state.phase);
       renderControls(context, socket);
+      reapplyShake();
 
-      statusDiv.textContent = `Your turn (${context.phase})`;
+      highlightActivePlayer(state.mySeatIndex, state.mySeatIndex);
 
       break;
     }
@@ -488,7 +504,6 @@ socket.on("game_event", (message) => {
       state.round.makerTeam = message.makerTeam;
       state.round.alonePlayerIndex = message.alonePlayerIndex ?? null;
 
-      renderTrump(message.trump);
       clearUpcard();
 
       renderAloneIndicator(
@@ -496,7 +511,7 @@ socket.on("game_event", (message) => {
         state.mySeatIndex
       );
 
-      renderTrickInfo(state.round);
+      renderStatus(state);
 
       break;
 
@@ -506,9 +521,14 @@ socket.on("game_event", (message) => {
     case "trick_update": {
 
       state.trick.cards = message.trickCards;
+      // Who plays next, skipping a loner's partner
       const leader = state.round.trickLeader;
-      const nextPlayer =
-        (leader + message.trickCards.length) % 4;
+      const aloneIdx = state.round.alonePlayerIndex;
+      const sittingOut = aloneIdx == null ? null : (aloneIdx + 2) % 4;
+      const order = [0, 1, 2, 3]
+        .map(i => (leader + i) % 4)
+        .filter(seat => seat !== sittingOut);
+      const nextPlayer = order[message.trickCards.length] ?? null;
 
       highlightActivePlayer(nextPlayer, state.mySeatIndex);
       const lastPlay =
@@ -551,10 +571,10 @@ socket.on("game_event", (message) => {
       } else {
         state.round.tricks.team1++;
       }
+      state.round.trickWinners.push(winner);
 
-      renderTrickInfo(state.round);
+      renderStatus(state);
 
-      statusDiv.textContent = `Seat ${winner} won the trick`;
 
       const winningCardEl = document.querySelector(
         `#trick-area .card[data-player="${winner}"]`
@@ -577,8 +597,8 @@ socket.on("game_event", (message) => {
     ========================= */
     case "round_result":
 
+      recordHand(state, message.scores);
       state.scores = message.scores;
-      renderScores(state.scores, state.teamNames);
 
       state.round = {
         dealerIndex: null,
@@ -592,18 +612,16 @@ socket.on("game_event", (message) => {
       state.trick = { cards: [] };
       document.getElementById("trick-area").innerHTML = "";
 
-      renderTrickInfo(state.round);
-
-      renderTrump(null);
+      renderStatus(state);
       clearUpcard();
       renderAloneIndicator(null, state.mySeatIndex);
       updateSeatMarkers({
         dealerIndex: null,
-        leaderIndex: null,
+        callerIndex: null,
         mySeatIndex: state.mySeatIndex
       });
 
-      statusDiv.textContent = "Round complete";
+      clearActiveHighlight();
 
       break;
 
@@ -637,6 +655,14 @@ socket.on("game_event", (message) => {
         text
       );
 
+      if (message.text === "Pass") {
+        highlightActivePlayer((message.player + 1) % 4, state.mySeatIndex);
+      } else {
+        state.round.callerIndex = message.player;
+        updateSeatMarkers({ callerIndex: message.player, mySeatIndex: state.mySeatIndex });
+        clearActiveHighlight();
+      }
+
       break;
 
     /* =========================
@@ -644,8 +670,9 @@ socket.on("game_event", (message) => {
     ========================= */
     case "game_over": {
 
-      statusDiv.textContent = "Game Over!";
-      renderScores(message.scores, teamNames);
+      statusDiv.textContent = "";
+      state.scores = message.scores || state.scores;
+      renderStatus(state);
 
       // Optional: disable controls
       controlsDiv.innerHTML = "";
@@ -674,7 +701,7 @@ socket.on("game_event", (message) => {
         renderAloneIndicator(null, state.mySeatIndex);
         updateSeatMarkers({
           dealerIndex: null,
-          leaderIndex: null,
+          callerIndex: null,
           mySeatIndex: state.mySeatIndex
         });
 
@@ -718,6 +745,7 @@ socket.on("game_event", (message) => {
     case "phase_change":
       let phase = message.phase;
       if (phase === 'call_trump') {
+        state.round.roundTwo = true;
         clearUpcard();
       }
       break;
@@ -732,11 +760,11 @@ socket.on("game_event", (message) => {
       clearCutCard()
       updateSeatMarkers({
         dealerIndex: state.round.dealerIndex,
-        leaderIndex: null,
+        callerIndex: null,
         mySeatIndex: state.mySeatIndex
       });
 
-      statusDiv.textContent = "Dealer selected!";
+
       break;
 
     case "invalid_move":
@@ -744,40 +772,61 @@ socket.on("game_event", (message) => {
       break;
 
     case "invalid_move_fatal":
-      showInvalidMove(message.message, true);
+      showInvalidMove(message.message);
       break;
   }
 });
 
-function showInvalidMove(text, fatal = false) {
+const SUIT_PLURAL = { hearts: "Hearts", diamonds: "Diamonds", clubs: "Clubs", spades: "Spades" };
+const SAME_COLOR = { hearts: "diamonds", diamonds: "hearts", clubs: "spades", spades: "clubs" };
 
-  const table = document.getElementById("table");
+// The suit a card counts as: the left bower counts as trump
+function effectiveSuit(card, trump) {
+  if (trump && card.rank === "J" && card.suit === SAME_COLOR[trump]) return trump;
+  return card.suit;
+}
 
-  // Add shake
-  table.classList.add("shake-error");
+let shakeTarget = null;
+let messageTimer = null;
 
-  // Optional floating message
-  const msg = document.createElement("div");
-  msg.className = "error-toast";
-  msg.textContent = text;
+function shakeCard(target) {
+  if (!target) return;
+  const el = document.querySelector(
+    `#player-bottom .card[data-rank="${target.rank}"][data-suit="${target.suit}"]`
+  );
+  if (!el) return;
+  el.classList.remove("shake");
+  void el.offsetWidth; // restart the animation
+  el.classList.add("shake");
+}
 
-  document.body.appendChild(msg);
+// The server asks for a card again right after a wrong one, which redraws the hand
+function reapplyShake() {
+  if (shakeTarget && Date.now() - shakeTarget.at < 600) shakeCard(shakeTarget);
+}
 
-  // Remove after animation
-  setTimeout(() => {
-    table.classList.remove("shake-error");
-  }, 400);
+function showInvalidMove(text) {
 
-  setTimeout(() => {
-    msg.remove();
-  }, 2000);
+  let message = text;
+  const led = state.trick?.cards?.[0]?.card;
 
-  // Optional: lock clicks briefly
-  document.body.classList.add("input-locked");
+  if (/follow suit/i.test(text) && led) {
+    message = `Follow suit. ${SUIT_PLURAL[effectiveSuit(led, state.round.trump)]} were led.`;
+  }
 
-  setTimeout(() => {
-    document.body.classList.remove("input-locked");
-  }, 600);
+  const clicked = getLastClicked();
+  shakeTarget = clicked ? { ...clicked, at: Date.now() } : null;
+  shakeCard(shakeTarget);
+
+  statusDiv.innerHTML = "";
+  const note = document.createElement("div");
+  note.className = "play-message";
+  note.setAttribute("role", "alert");
+  note.textContent = message;
+  statusDiv.appendChild(note);
+
+  clearTimeout(messageTimer);
+  messageTimer = setTimeout(() => { statusDiv.innerHTML = ""; }, 2600);
 }
 
 

@@ -86,6 +86,8 @@ export default function renderControls(context, socket) {
         };
 
         btn.textContent = symbols[suit];
+        btn.setAttribute("aria-label", `Call ${suit}`);
+        if (suit === "hearts" || suit === "diamonds") btn.classList.add("red");
 
         btn.onclick = () => {
           socket.emit("player_action", {

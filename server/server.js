@@ -63,18 +63,29 @@ io.use((socket, next) => {
   next();
 });
 
+// AI players by the type the client picked; anything unknown gets SimpleAI
+function createAI(aiType) {
+  switch (aiType) {
+    case "monte":
+      return new MonteCarloAI();
+    case "simple":
+    default:
+      return new SimpleAIStrategy();
+  }
+}
+
 io.on("connection", socket => {
 
   /* =========================
      VS AI (unchanged)
   ========================= */
-  socket.on("start_vs_ai", ({ name }) => {
+  socket.on("start_vs_ai", ({ name, aiType } = {}) => {
     const room = new GameRoom("vs-ai-" + socket.id, io, 'ai');
 
     room.addHumanPlayer(socket, name);
-    room.addAIPlayer(new SimpleAIStrategy());
-    room.addAIPlayer(new SimpleAIStrategy());
-    room.addAIPlayer(new SimpleAIStrategy());
+    room.addAIPlayer(createAI(aiType));
+    room.addAIPlayer(createAI(aiType));
+    room.addAIPlayer(createAI(aiType));
 
     room.startGame();
   });
@@ -154,24 +165,7 @@ io.on("connection", socket => {
 
     if (room.isFull()) return;
 
-    let strategy;
-
-    switch (aiType) {
-      case "simple":
-        strategy = new SimpleAIStrategy();
-        break;
-
-      case "monte":
-        strategy = new MonteCarloAI(); // placeholder
-        break;
-
-      case "defensive":
-        strategy = new SimpleAIStrategy(); // placeholder
-        break;
-
-      default:
-        strategy = new SimpleAIStrategy();
-    }
+    const strategy = createAI(aiType);
 
     room.addAIPlayer(strategy);
   });

@@ -1,3 +1,5 @@
+import { fillCardFace } from "./cardElement.js";
+
 export function renderCutCardAnimation(seatIndex, mySeatIndex, cardData) {
   const layer = document.getElementById("upcard-layer");
   layer.innerHTML = "";
@@ -20,23 +22,7 @@ export function renderCutCardAnimation(seatIndex, mySeatIndex, cardData) {
   const front = document.createElement("div");
   front.className = "cut-front card";
 
-  const symbol = {
-    hearts: "♥",
-    diamonds: "♦",
-    clubs: "♣",
-    spades: "♠"
-  }[cardData.suit];
-
-  const isRed =
-    cardData.suit === "hearts" ||
-    cardData.suit === "diamonds";
-
-  front.classList.add(isRed ? "red" : "black");
-
-  front.innerHTML = `
-    <div class="rank">${cardData.rank}</div>
-    <div class="suit">${symbol}</div>
-  `;
+  fillCardFace(front, cardData);
 
   const back = document.createElement("div");
   back.className = "cut-back card back";
@@ -103,13 +89,11 @@ function getDealerUpcardPosition(dealerIndex, mySeatIndex) {
     case 1:
       left = seatRect.right - tableRect.left + gap + horizontalShift;
       top  = seatRect.top - tableRect.top + seatRect.height / 2;
-      transform += " rotate(90deg)";
       break;
 
     case 3:
       left = seatRect.left - tableRect.left - gap - horizontalShift;
       top  = seatRect.top - tableRect.top + seatRect.height / 2;
-      transform += " rotate(90deg)";
       break;
   }
 

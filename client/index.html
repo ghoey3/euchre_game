@@ -2,7 +2,11 @@
 <html>
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Euchre</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Figtree:wght@400;500;600;700&display=swap" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -22,6 +26,14 @@
         placeholder="Enter your name"
         maxlength="20"
       />
+
+      <div class="ai-row">
+        <label for="vs-ai-type">AI players</label>
+        <select id="vs-ai-type">
+          <option value="monte">Monte Carlo AI</option>
+          <option value="simple">Simple AI</option>
+        </select>
+      </div>
 
       <button id="play-ai-btn" class="landing-btn primary">
         Play vs AI
@@ -78,44 +90,44 @@
      GAME SCREEN
 ========================= -->
 <div id="game-screen" class="screen">
+  <div class="game-layout">
 
-  <h2>Euchre Multiplayer</h2>
+    <aside id="status-panel" aria-label="Game status">
+    </aside>
 
-  <div id="status"></div>
-  <div id="scores"></div>
-  <div id="trick-info"></div>
-  <div id="trump-indicator"></div>
+    <main class="table-wrap">
+      <div id="table">
+        <div class="rail"><div class="felt"></div></div>
 
-  <div id="table">
-    <div id="speech-layer"></div>
-    <div id="player-names-layer"></div>
-    <div id="upcard-layer"></div>
+        <div id="speech-layer"></div>
+        <div id="upcard-layer"></div>
 
-    <div id="player-top" class="seat">
-      <div class="seat-markers"></div>
-      <div class="hand"></div>
-      <div class="upcard-slot"></div>
-    </div>
+        <div id="player-top" class="seat">
+          <div class="nameplate"></div>
+          <div class="hand"></div>
+        </div>
 
-    <div id="player-left" class="seat">
-      <div class="seat-markers"></div>
-      <div class="hand"></div>
-      <div class="upcard-slot"></div>
-    </div>
+        <div id="player-left" class="seat">
+          <div class="nameplate"></div>
+          <div class="hand"></div>
+        </div>
 
-    <div id="player-right" class="seat">
-      <div class="seat-markers"></div>
-      <div class="hand"></div>
-      <div class="upcard-slot"></div>
-    </div>
+        <div id="player-right" class="seat">
+          <div class="nameplate"></div>
+          <div class="hand"></div>
+        </div>
 
-    <div id="player-bottom" class="seat">
-      <div class="seat-markers"></div>
-      <div class="hand"></div>
-      <div class="upcard-slot"></div>
-    </div>
+        <div id="trick-area"></div>
 
-    <div id="trick-area"></div>
+        <div id="player-bottom" class="seat">
+          <div id="status" role="status"></div>
+          <div id="controls"></div>
+          <div class="hand"></div>
+          <div class="nameplate"></div>
+        </div>
+      </div>
+    </main>
+
   </div>
 
   <div id="game-over-overlay" class="game-over-overlay hidden">
@@ -129,9 +141,6 @@
       </div>
     </div>
   </div>
-
-  <div id="bottom-name" class="bottom-name"></div>
-  <div id="controls"></div>
 
 </div>
 
