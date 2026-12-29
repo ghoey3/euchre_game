@@ -51,6 +51,7 @@ export default class PlayDecisionSim {
             { player: context.myIndex, card: move }
           ],
           playedCards: context.playedCards || [],
+          voidInfo: context.voidInfo,
           tricksSoFar: [
             context.tricksSoFar?.team0 ?? 0,
             context.tricksSoFar?.team1 ?? 0

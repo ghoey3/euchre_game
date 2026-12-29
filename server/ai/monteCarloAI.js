@@ -1,6 +1,7 @@
 import BaseAI from "./baseAI.js";
 import SimpleAI from "./simpleAI.js";
 import SoftmaxHeuristicAI from "./softmaxHeuristicAI.js";
+import TacticalPlayoutAI from "./tacticalPlayoutAI.js";
 
 import BiddingSimulator from "./simulation/biddingSimulator.js";
 import PlayDecisionSim from "./simulation/playDecisionSimulator.js";
@@ -30,6 +31,13 @@ export default class MonteCarloAI extends BaseAI {
     this.simOrder = options.simulationsPerOrderUp ?? 600;
     this.simDiscard = options.simulationsPerDiscard ?? 200;
 
+    // "tactical" (TacticalPlayoutAI) or "softmax" (SoftmaxHeuristicAI)
+    this.playoutPolicy = options.playoutPolicy ?? "tactical";
+    this.playoutOptions = options.playoutOptions ?? {};
+
+    // TacticalPlayoutAI is stateless, so every playout can share one instance
+    this.tacticalAI = new TacticalPlayoutAI(this.playoutOptions);
+
     this.fallbackAI = new SimpleAI();
     this.bidCounter = 0;
 
@@ -44,6 +52,9 @@ export default class MonteCarloAI extends BaseAI {
   }
 
   createRolloutAI() {
+
+    if (this.playoutPolicy === "tactical") return this.tacticalAI;
+
     return new SoftmaxHeuristicAI({
       temperature: this.randomTemperature()
     });
@@ -99,6 +110,9 @@ export default class MonteCarloAI extends BaseAI {
 
     audit.calls++;
     if (decision.call) audit.positiveCalls++;
+
+    // Kept for analysis tools (tests/weakestCalls.js)
+    this.lastBid = { round, canPass, options, evs, decision };
 
     if (DEBUG) {
 

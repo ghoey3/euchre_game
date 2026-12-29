@@ -14,6 +14,7 @@ export default class PlayRolloutSim {
     alonePlayerIndex = null,
     trickCards = [],
     playedCards = [],
+    voidInfo = null,
     tricksSoFar = [0, 0],
     aiFactory
   }) {
@@ -29,6 +30,12 @@ export default class PlayRolloutSim {
 
     this.trickCards = [...trickCards];
     this.playedCards = [...playedCards];
+    this.voidInfo = {
+      0: { ...voidInfo?.[0] },
+      1: { ...voidInfo?.[1] },
+      2: { ...voidInfo?.[2] },
+      3: { ...voidInfo?.[3] }
+    };
     this.tricks = [...tricksSoFar];
 
     this.leader = leader === this.sittingOut ? this.nextSeat(leader) : leader;
@@ -104,6 +111,7 @@ export default class PlayRolloutSim {
       makerTeam: this.makerTeam,
       alonePlayerIndex: this.alonePlayerIndex,
       playedCards: this.playedCards,
+      voidInfo: this.voidInfo,
       tricksSoFar: { team0: this.tricks[0], team1: this.tricks[1] }
     });
 
@@ -114,12 +122,13 @@ export default class PlayRolloutSim {
       throw new Error(`Rollout AI played a card not in hand (player ${player})`);
     }
 
-    if (
-      leadSuit &&
-      getEffectiveSuit(card, this.trump) !== leadSuit &&
-      hand.some(c => getEffectiveSuit(c, this.trump) === leadSuit)
-    ) {
-      throw new Error(`Rollout AI failed to follow suit (player ${player})`);
+    if (leadSuit && getEffectiveSuit(card, this.trump) !== leadSuit) {
+
+      if (hand.some(c => getEffectiveSuit(c, this.trump) === leadSuit)) {
+        throw new Error(`Rollout AI failed to follow suit (player ${player})`);
+      }
+
+      this.voidInfo[player][leadSuit] = true;
     }
 
     hand.splice(idx, 1);
